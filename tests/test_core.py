@@ -179,6 +179,7 @@ class ScanTests(FakeServerCase):
         t = self.scan()
         self.assertAlmostEqual(t.get("/user/app").size / GB, 141.0, delta=0.01)
         self.assertEqual(t.get("/data").alias_of, "/user/data")
+        self.assertEqual(t.get("/original_user").alias_of, "/user")   # non contato due volte
         self.assertTrue(t.get("/mnt/sandbox").excluded)
         self.assertTrue(t.get("/mnt/shadowmnt").excluded)
         self.assertEqual(t.get("/system_ex/app/PPSA04264").alias_of, "(mount)")
@@ -201,6 +202,7 @@ class ScanTests(FakeServerCase):
         names = s.game_names()
         self.assertEqual(names.get("PPSA38500"), "Grand Theft Auto VI")
         self.assertEqual(names.get("PPSA01325"), "Gioco Esempio (IT)")
+        self.assertEqual(names.get("PPSA05555"), "Gioco da USB")     # da app.db
         src = s.mount_sources()
         self.assertEqual(src.get("/user/data/homebrew/PPSA04264-app"), "PPSA04264")
         self.assertEqual(src.get("/mnt/usb0/homebrew/PPSA05555.ffpkg"), "PPSA05555")

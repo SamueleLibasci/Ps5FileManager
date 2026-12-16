@@ -31,6 +31,15 @@ MIRROR_RE = re.compile(r"^/system_ex/app/(PPSA|CUSA|PCSA|PCJS|PLJS|PCAS|PCKS|PLA
                        re.IGNORECASE)
 
 
+# Coppie note "stessa cartella vista due volte" (verificate comunque confrontando
+# il contenuto prima di considerarle alias).
+BUILTIN_ALIASES = {
+    "/data": "/user/data",
+    "/original_user": "/user",
+    "/original_system_data": "/system_data",
+}
+
+
 def _signature(entries) -> list:
     return sorted((e.name, e.is_dir, 0 if e.is_dir else e.size) for e in entries)
 
@@ -148,8 +157,10 @@ class Scanner:
             if len(self.errors) < 500:
                 self.errors.append({"path": path, "error": msg})
 
-    def _detect_aliases(self, conn: PS5FTP) -> None:
-        for alias, target in self.alias_candidates.items():
+    def _detect_aliases(self, conn: PS5FTP, root_entries=None) -> None:
+        cands = dict(BUILTIN_ALIASES)
+        cands.update(self.alias_candidates)
+        for alias, target in cands.items():
             if self.is_excluded(alias):
                 continue
             try:
@@ -159,6 +170,48 @@ class Scanner:
                 continue
             if a and _signature(a) == _signature(b):
                 self.aliases[alias] = target
+        if self.root_path == "/" and root_entries:
+            self._detect_root_duplicates(conn, root_entries)
+
+    def _detect_root_duplicates(self, conn: PS5FTP, root_entries) -> None:
+        """Alcuni ambienti (es. payload su firmware recenti) mostrano la stessa
+        partizione due volte nella radice, come /user e /original_user: due
+        cartelle con contenuto identico sono la stessa cosa e vanno contate una
+        volta sola."""
+        groups: dict = {}
+        for e in root_entries:
+            p = "/" + e.name
+            if not e.is_dir or e.is_link or p in self.aliases or self.is_excluded(p):
+                continue
+            try:
+                entries = conn.list_dir(p)
+            except FTPError:
+                continue
+            if len(entries) < 2:
+                continue  # cartelle vuote o quasi: il confronto non dice nulla
+            groups.setdefault(tuple(_signature(entries)), []).append((p, entries))
+        for members in groups.values():
+            if len(members) < 2:
+                continue
+            # conferma un livello più in basso: le sottocartelle devono coincidere
+            sub = [e.name for e in members[0][1] if e.is_dir][:8]
+            sigs = {}
+            for p, _ in members:
+                sig = []
+                for n in sub:
+                    try:
+                        sig.append(tuple(_signature(conn.list_dir(f"{p}/{n}"))))
+                    except FTPError:
+                        sig.append(None)
+                sigs[p] = sig
+            first_p = members[0][0]
+            paths = [p for p, _ in members if sigs[p] == sigs[first_p]]
+            if len(paths) < 2:
+                continue
+            # la "vera" è quella senza prefissi tipo original_/old_, poi la più corta
+            paths.sort(key=lambda x: (bool(re.match(r"/(original|orig|old|backup)_", x)), len(x), x))
+            for other in paths[1:]:
+                self.aliases[other] = paths[0]
 
     def _open_extra(self, n: int) -> list[PS5FTP]:
         """Apre connessioni aggiuntive in parallelo con timeout breve: se il
@@ -194,7 +247,7 @@ class Scanner:
             conns.append(first)
             # prima lettura con una sola connessione: capisce MLSD/LIST
             try:
-                first.list_dir(self.root_path)
+                root_entries = first.list_dir(self.root_path)
             except FTPError as e:
                 self.fatal = f"Impossibile leggere {self.root_path}: {e}"
                 self.state = "failed"
@@ -204,7 +257,7 @@ class Scanner:
                 c.mlsd_ok = first.mlsd_ok
             self.connections = len(conns)
 
-            self._detect_aliases(first)
+            self._detect_aliases(first, root_entries)
 
             self.phase = "scansione"
             root = Node("/" if self.root_path == "/" else self.root_path.rsplit("/", 1)[1], True)

@@ -432,6 +432,17 @@ def build_sample_ps5(root: str) -> None:
     mk("/mnt/ext1/user/app/CUSA00001/app.pkg", 15 * GB)
     # /data è un link a /user/data (come su PS5)
     os.symlink(os.path.join(root, "user", "data"), os.path.join(root, "data"))
+    # database delle app (nomi dei giochi senza param.json, es. PS4)
+    import sqlite3
+    os.makedirs(os.path.join(root, "system_data", "priv", "mms"), exist_ok=True)
+    con = sqlite3.connect(os.path.join(root, "system_data", "priv", "mms", "app.db"))
+    con.execute("CREATE TABLE tbl_appbrowse_0507646227 (titleId TEXT, titleName TEXT, size INT)")
+    con.executemany("INSERT INTO tbl_appbrowse_0507646227 VALUES (?,?,?)",
+                    [("PPSA05555", "Gioco da USB", 1), ("CUSA00001", "Gioco PS4", 2)])
+    con.commit()
+    con.close()
+    # su firmware recenti la radice vista dal payload mostra /user due volte
+    os.symlink(os.path.join(root, "user"), os.path.join(root, "original_user"))
 
 
 if __name__ == "__main__":

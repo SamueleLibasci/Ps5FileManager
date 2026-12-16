@@ -95,6 +95,16 @@ def collect(conn: PS5FTP, tree: Tree, storages: list[str], max_games: int = 400)
                 meta["games"][tid.upper()] = name
         except FTPError:
             continue
+    # Nomi mancanti (tipicamente giochi PS4): database delle app della console
+    missing = [t for t in ids if t.upper() not in meta["games"]]
+    if missing:
+        try:
+            db = names_from_appdb(conn, tree)
+        except Exception:  # noqa: BLE001 — facoltativo
+            db = {}
+        for t in missing:
+            if db.get(t.upper()):
+                meta["games"][t.upper()] = db[t.upper()]
     # ShadowMount
     for tid in ids:
         node = tree.get(f"/user/app/{tid}")
@@ -123,6 +133,55 @@ def collect(conn: PS5FTP, tree: Tree, storages: list[str], max_games: int = 400)
         if di:
             meta["disks"][p] = di
     return meta
+
+
+APP_DB = "/system_data/priv/mms/app.db"
+
+
+def parse_app_db(data: bytes) -> dict[str, str]:
+    """title ID → nome, da app.db (SQLite). Lo schema cambia tra firmware: si
+    cercano in tutte le tabelle colonne tipo titleId/titleName."""
+    import os
+    import sqlite3
+    import tempfile
+    out: dict[str, str] = {}
+    fd, tmp = tempfile.mkstemp(suffix=".db")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        con = sqlite3.connect(f"file:{tmp}?mode=ro", uri=True)
+        try:
+            tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+            for t in tables:
+                cols = {r[1].lower(): r[1] for r in con.execute(f'PRAGMA table_info("{t}")')}
+                idc = next((cols[c] for c in ("titleid", "title_id") if c in cols), None)
+                nmc = next((cols[c] for c in ("titlename", "title_name") if c in cols), None)
+                if not idc or not nmc:
+                    continue
+                for tid, name in con.execute(f'SELECT "{idc}", "{nmc}" FROM "{t}"'):
+                    if isinstance(tid, str) and isinstance(name, str) and name.strip() \
+                            and GAME_ID_RE.match(tid) and tid.upper()[:9] not in out:
+                        out[tid.upper()[:9]] = name.strip()
+        finally:
+            con.close()
+    except sqlite3.DatabaseError:
+        return out
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    return out
+
+
+def names_from_appdb(conn: PS5FTP, tree: Tree, max_size: int = 64 * 1024 * 1024) -> dict[str, str]:
+    node = tree.get(APP_DB)
+    if node is None or node.is_dir or not node.size or node.size > max_size:
+        return {}
+    data = conn.read_small(APP_DB, node.size + 1)
+    if not data or len(data) > node.size:
+        return {}
+    return parse_app_db(data)
 
 
 def live_mounts(conn: PS5FTP, max_games: int = 400) -> dict:

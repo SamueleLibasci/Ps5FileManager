@@ -36,6 +36,7 @@ BLOCKED_TREES = [
     "/preinst", "/preinst2", "/update", "/usr", "/eap_vsh", "/eap_user",
     "/adm", "/host", "/hostapp", "/mnt/sandbox", "/mnt/proc", "/mnt/shadowmnt",
     "/user/system", "/user/home", "/user/license", "/user/settings",
+    "/original_system_data", "/system_data_ro",
 ]
 # Avviso rafforzato: l'utente deve digitare ELIMINA/CONFERMO.
 WARN_RULES: list[tuple[re.Pattern, str]] = [
@@ -56,6 +57,10 @@ def protection(path: str, unlock: bool = False,
                mount_sources: Optional[dict[str, str]] = None) -> dict:
     """Restituisce {"level": "ok"|"warn"|"blocked", "reason": str}."""
     path = normpath(path)
+    # /original_user è un'altra vista di /user (firmware recenti): stesse regole
+    m = re.match(r"^/(?:original|orig)_user(/.*)?$", path)
+    if m:
+        path = "/user" + (m.group(1) or "")
     depth = 0 if path == "/" else path.count("/")
     if path == "/":
         return {"level": "blocked", "reason": "La radice del filesystem non può essere modificata."}
