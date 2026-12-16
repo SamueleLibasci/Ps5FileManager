@@ -132,7 +132,7 @@ class Session:
                 n.is_link = live.is_link
                 self.apply_live_subtree(target, n)
             else:
-                sub = scan_subtree_live(conn, target, self.cfg.data)
+                sub = scan_subtree_live(conn, target, self.cfg.data, self.meta.get("aliases"))
                 with self.lock:
                     if self.tree is None:
                         if target == "/":

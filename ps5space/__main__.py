@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
+import socket
 import sys
 import threading
+import time
+import urllib.request
 import webbrowser
 
 from . import __version__
@@ -38,11 +43,23 @@ def main(argv=None) -> int:
         return 0 if res["ok"] else 1
 
     from .server import App, serve
+    print(f"{APP_NAME} {__version__}")
+    _close_previous(args.port)
     cfg = Config()
     app = App(cfg, auto_scan=not args.no_autoscan)
     httpd = serve(app, port=args.port)
-    url = f"http://127.0.0.1:{httpd.server_address[1]}/"
-    print(f"{APP_NAME} {__version__}")
+    port = httpd.server_address[1]
+    url = f"http://127.0.0.1:{port}/"
+    app.on_quit = lambda: threading.Thread(target=httpd.shutdown, daemon=True).start()
+    _write_instance(port, app.token)
+    if port != args.port:
+        print()
+        print("!" * 70)
+        print(f"ATTENZIONE: la porta {args.port} è occupata, forse da una copia VECCHIA")
+        print("di questa app ancora aperta. Chiudi la sua finestra nera e usa")
+        print(f"questa pagina: {url}")
+        print("!" * 70)
+        print()
     print(f"Interfaccia: {url}")
     print(f"Dati locali: {data_dir()}")
     print("Premi Ctrl+C per chiudere.")
@@ -57,7 +74,67 @@ def main(argv=None) -> int:
             app.session.close()
             app.session._save_now()
         httpd.server_close()
+        _remove_instance(port)
     return 0
+
+
+def _instance_path() -> str:
+    return os.path.join(data_dir(), "instance.json")
+
+
+def _write_instance(port: int, token: str) -> None:
+    try:
+        with open(_instance_path(), "w", encoding="utf-8") as f:
+            json.dump({"port": port, "token": token, "pid": os.getpid(), "version": __version__}, f)
+    except OSError:
+        pass
+
+
+def _remove_instance(port: int) -> None:
+    try:
+        with open(_instance_path(), encoding="utf-8") as f:
+            if json.load(f).get("port") == port:
+                os.remove(_instance_path())
+    except (OSError, ValueError):
+        pass
+
+
+def _port_free(port: int) -> bool:
+    s = socket.socket()
+    if os.name != "nt":  # su Windows SO_REUSEADDR ha un altro significato
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        s.bind(("127.0.0.1", port))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def _close_previous(port: int) -> None:
+    """Se è ancora aperta una copia precedente dell'app, le chiede di chiudersi
+    (altrimenti la nuova partirebbe su un'altra porta e il browser
+    continuerebbe a mostrare quella vecchia)."""
+    try:
+        with open(_instance_path(), encoding="utf-8") as f:
+            info = json.load(f)
+        old_port, token = int(info["port"]), str(info["token"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    if _port_free(old_port):
+        return
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{old_port}/api/quit", data=b"{}",
+                                     headers={"X-Token": token, "Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=3).read()
+    except Exception:  # noqa: BLE001
+        return
+    for _ in range(30):
+        if _port_free(old_port):
+            print(f"Chiusa la copia precedente dell'app (versione {info.get('version', '?')}).")
+            return
+        time.sleep(0.2)
 
 
 if __name__ == "__main__":

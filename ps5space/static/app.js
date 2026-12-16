@@ -731,6 +731,7 @@ async function refreshPath(path) {
   } catch (e) { toast(e.message, true); }
 }
 $("refreshDirBtn").onclick = async () => {
+  if (st.path === "/") return $("rescanBtn").click();   // tutta la PS5: scansione completa (più veloce, in parallelo)
   $("refreshDirBtn").disabled = true;
   await refreshPath(st.path);
   $("refreshDirBtn").disabled = false;

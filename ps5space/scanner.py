@@ -425,10 +425,14 @@ class Scanner:
             self._q.put((child, cpath, depth + 1, 0))
 
 
-def scan_subtree_live(conn: PS5FTP, path: str, settings: dict) -> Node:
+def scan_subtree_live(conn: PS5FTP, path: str, settings: dict,
+                      aliases: Optional[dict] = None) -> Node:
     """Scansione sincrona (1 connessione) di un sottoalbero: usata per la
-    verifica dal vivo prima delle azioni e per "Aggiorna cartella"."""
+    verifica dal vivo prima delle azioni e per "Aggiorna cartella".
+    ``aliases``: cartelle già riconosciute come doppioni (es. /data →
+    /user/data, /original_user → /user), da non contare di nuovo."""
     path = normpath(path)
+    aliases = aliases or {}
     excluded = Excluder(BUILTIN_EXCLUDE + list(settings.get("exclude") or []))
     name = "/" if path == "/" else path.rsplit("/", 1)[1]
     root = Node(name, True)
@@ -451,7 +455,9 @@ def scan_subtree_live(conn: PS5FTP, path: str, settings: dict) -> Node:
                 child.alias_of = resolve_link(p, e.link_target) or "?"
                 child.size = 0
             elif e.is_dir:
-                if MIRROR_RE.match(cp):
+                if cp in aliases and cp != path:
+                    child.alias_of = aliases[cp]
+                elif MIRROR_RE.match(cp):
                     child.alias_of = "(mount)"
                 elif excluded(cp) and cp != path:
                     child.excluded = True

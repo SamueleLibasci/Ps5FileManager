@@ -30,6 +30,7 @@ class App:
     def __init__(self, cfg: Config, auto_scan: bool = True):
         self.cfg = cfg
         self.token = secrets.token_urlsafe(24)
+        self.on_quit = None
         self.session: Optional[Session] = None
         self.lock = threading.Lock()
         self.auto_scan = auto_scan
@@ -177,6 +178,11 @@ def make_handler(app: App, port_ref: dict):
                 return
             b = self._body()
             try:
+                if url.path == "/api/quit":
+                    # chiesto da una nuova copia dell'app che si sta avviando
+                    if app.on_quit:
+                        threading.Timer(0.3, app.on_quit).start()
+                    return self._json({"ok": True, "version": __version__})
                 if url.path == "/api/connect":
                     host = str(b.get("host", "")).strip()
                     try:

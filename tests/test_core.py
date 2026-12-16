@@ -225,6 +225,14 @@ class ScanTests(FakeServerCase):
         self.assertEqual(kid["PPSA04264-app"]["protection"], "warn")
         self.assertEqual(kid["GTA6_PPSA38500_v1.00.ava-part"]["game"], "Grand Theft Auto VI")
 
+    def test_live_refresh_keeps_aliases(self):
+        s = self.session()
+        before = s.tree.root.size
+        self.assertTrue(s.refresh_path("/")["ok"])
+        self.assertEqual(s.tree.get("/data").alias_of, "/user/data")
+        self.assertEqual(s.tree.get("/original_user").alias_of, "/user")
+        self.assertEqual(s.tree.root.size, before)     # niente doppio conteggio
+
     def test_partial_scan_is_kept_but_marked(self):
         """Connessione persa a metà della PRIMA scansione: i dati letti restano
         visibili (incompleti) e nessun residuo viene proposto come eliminabile."""

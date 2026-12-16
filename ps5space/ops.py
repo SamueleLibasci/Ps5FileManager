@@ -250,7 +250,7 @@ class OpsManager:
                     item["files"] = cached.nfiles if cached else None
                     changed = False
                 elif live.is_dir and action == "delete":
-                    sub = scan_subtree_live(conn, p, self.s.cfg.data)
+                    sub = scan_subtree_live(conn, p, self.s.cfg.data, self.s.meta.get("aliases"))
                     item["size"] = sub.size
                     item["files"] = sub.nfiles
                     item["dirs"] = sub.ndirs
