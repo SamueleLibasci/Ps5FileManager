@@ -34,10 +34,12 @@ class Entry:
     size: int = 0
     mtime: Optional[int] = None      # epoch UTC (secondi)
     is_link: bool = False
+    link_target: Optional[str] = None
 
     def to_dict(self) -> dict:
         return {"name": self.name, "is_dir": self.is_dir, "size": self.size,
-                "mtime": self.mtime, "is_link": self.is_link}
+                "mtime": self.mtime, "is_link": self.is_link,
+                "link_target": self.link_target}
 
 
 def _skip_name(name: str) -> bool:
@@ -81,10 +83,15 @@ def parse_mlsd_line(line: str) -> Optional[Entry]:
             facts[k.strip().lower()] = v.strip()
     if not facts:
         return None
-    ftype = facts.get("type", "").lower()
+    ftype_raw = facts.get("type", "")
+    ftype = ftype_raw.lower()
     if ftype in ("cdir", "pdir"):
         return None
     is_link = ftype.startswith("os.unix=slink") or ftype.startswith("os.unix=symlink")
+    target = None
+    if is_link and ":" in ftype_raw:
+        # onionHEN/drakmor ftpsrv: type=OS.unix=slink:<destinazione %-escaped>
+        target = _unescape_pct(ftype_raw.split(":", 1)[1]) or None
     is_dir = ftype == "dir" or ftype.startswith("os.unix=dir")
     try:
         size = int(facts.get("size", facts.get("sizd", "0")) or 0)
@@ -92,7 +99,26 @@ def parse_mlsd_line(line: str) -> Optional[Entry]:
         size = 0
     mtime = parse_mlsd_time(facts.get("modify", "")) if "modify" in facts else None
     return Entry(name=name, is_dir=is_dir and not is_link,
-                 size=0 if is_dir else size, mtime=mtime, is_link=is_link)
+                 size=0 if (is_dir or is_link) else size, mtime=mtime,
+                 is_link=is_link, link_target=target)
+
+
+def _unescape_pct(s: str) -> str:
+    out = bytearray()
+    i = 0
+    raw = s.encode("utf-8", "surrogateescape")
+    while i < len(raw):
+        c = raw[i]
+        if c == 0x25 and i + 2 < len(raw):
+            try:
+                out.append(int(raw[i + 1:i + 3].decode("ascii"), 16))
+                i += 3
+                continue
+            except ValueError:
+                pass
+        out.append(c)
+        i += 1
+    return out.decode("utf-8", "surrogateescape")
 
 
 def looks_like_mlsd(line: str) -> bool:
@@ -161,16 +187,17 @@ def parse_list_line(line: str, now: Optional[float] = None) -> Optional[Entry]:
         t = m.group("type")
         name = m.group("name")
         is_link = t == "l"
+        target = None
         if is_link and " -> " in name:
-            name = name.split(" -> ", 1)[0]
+            name, target = name.split(" -> ", 1)
         if _skip_name(name):
             return None
         is_dir = t in ("d", "D")
         size = int(m.group("size"))
-        return Entry(name=name, is_dir=is_dir, size=0 if is_dir else size,
+        return Entry(name=name, is_dir=is_dir, size=0 if (is_dir or is_link) else size,
                      mtime=_unix_time(m.group("month"), m.group("day"),
                                       m.group("timeyear"), now),
-                     is_link=is_link)
+                     is_link=is_link, link_target=target)
     m = _DOS_RE.match(line)
     if m:
         name = m.group("name")

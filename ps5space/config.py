@@ -10,24 +10,29 @@ from typing import Any
 
 APP_NAME = "PS5 Space Explorer"
 
+# Esclusioni sempre attive (non rimovibili dalle impostazioni): pseudo
+# filesystem e mount che duplicherebbero i dati.
+BUILTIN_EXCLUDE = ["/dev", "/proc", "/mnt/sandbox", "/mnt/proc", "/mnt/shadowmnt"]
+
 DEFAULTS: dict[str, Any] = {
     "profiles": [],              # [{"name", "host", "port"}]
+    "default_port": 1337,        # plugin FTP di onionHEN (ftpsrv standalone: 2121)
     "last_profile": None,        # nome del profilo attivo
     "scan_workers": 4,           # connessioni FTP parallele (ftpsrv: un thread per client)
     "timeout": 20,
     "max_depth": 48,
     # Percorsi esclusi dalla scansione: pseudo-filesystem, mount temporanei
     # dei giochi in esecuzione (duplicherebbero i dati), dispositivi.
-    "exclude": [
-        "/dev", "/proc", "/mnt/sandbox", "/mnt/proc",
-    ],
+    # Esclusioni aggiuntive scelte dall'utente (oltre a BUILTIN_EXCLUDE).
+    "exclude": [],
     # Percorsi che su PS5 sono spesso link/mount di altri: se il contenuto
     # coincide, il primo viene marcato "alias" e non conteggiato due volte.
     "aliases": {"/data": "/user/data"},
     # Dove cercare residui di installer (glob semplici: * = un livello).
     "residue_roots": [
-        "/data/homebrew", "/data/etaHEN/games", "/data/pkg",
+        "/data/homebrew", "/data/etaHEN/games", "/data/pkg", "/data/ps5upload",
         "/user/data/homebrew", "/user/data/etaHEN/games", "/user/data/pkg",
+        "/user/data/ps5upload",
         "/mnt/usb*/homebrew", "/mnt/usb*/etaHEN/games",
         "/mnt/ext*/homebrew", "/mnt/ext*/etaHEN/games",
     ],

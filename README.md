@@ -1,90 +1,109 @@
 # PS5 Space Explorer
 
-*Un "TreeSize" per la PS5 via FTP.* File manager per PS5 jailbroken:
-navigazione stile Esplora File, **dimensione di ogni cartella sempre visibile**,
-gestione file (elimina / sposta / rinomina) e **rilevamento automatico di
-residui/doppioni** tramite title ID.
+*Un "TreeSize" per la PS5 via FTP.* File manager per PS5 con jailbreak:
+navigazione stile Esplora File con la **dimensione di ogni cartella sempre visibile**,
+elenco dei giochi con il loro peso, gestione dei file (elimina, sposta, rinomina) e
+**rilevamento dei residui e doppioni** tramite title ID. Riconosce i giochi montati da **ShadowMount**.
 
-Fase 1: app su PC (Python, nessuna dipendenza esterna) con interfaccia web locale.
+App per PC (Python, nessuna dipendenza esterna) con interfaccia web locale.
 
-## Avvio rapido
+## Avvio rapido (Relapse + onionHEN)
 
-1. Sulla PS5 avvia il jailbreak e il payload FTP:
-   - **ftpsrv** (ps5-payload-dev, è quello usato sui firmware 10.xx–13.60): porta **2121**
-   - **etaHEN** con FTP attivo: porta **1337**
-2. Sul PC (Python 3.10 o superiore):
+1. Sulla PS5 avvia il jailbreak (**Relapse**) e **onionHEN**.
+2. Attiva il server FTP: **onionHEN → Toolbox → Plugins → FTP Server**. Usa la porta **1337**.
+   - Se usi un altro server FTP: **ftpsrv** (ps5-payload-dev) usa la porta 2121, **etaHEN** la 1337.
+3. Sul PC installa [Python](https://www.python.org/downloads/) (3.9 o più recente).
+   Su Windows, durante l'installazione spunta **"Add python.exe to PATH"**.
+4. Fai doppio clic su **`avvia.bat`** (Windows) o lancia `./avvia.sh` (Linux/macOS), oppure:
    ```bash
    python -m ps5space
    ```
-   oppure doppio clic su `avvia.bat` (Windows) / `./avvia.sh` (Linux/macOS).
-3. Si apre il browser su `http://127.0.0.1:8765`. Inserisci l'IP della PS5 e la porta, poi premi **Collega**.
+5. Si apre il browser. Premi **🔍 Cerca la PS5 in rete**, oppure scrivi l'IP della PS5
+   (lo trovi in *Impostazioni → Rete → Stato della connessione*) e premi **Collega**.
 
-Test di compatibilità da terminale (non serve aprire l'interfaccia):
+Se la porta indicata è sbagliata, l'app prova da sola le porte più comuni
+(1337, 2121, 21, 2122, 1338). Se qualcosa non va, premi **Test compatibilità**:
+controlla ogni passaggio e produce un rapporto da copiare.
+
+Il test si può fare anche da terminale:
 ```bash
-python -m ps5space --test 192.168.1.50:2121
+python -m ps5space --test 192.168.1.50
 ```
 
-## Compatibilità firmware 13.60
+## Compatibilità
 
-Su 13.60 la PS5 non ha un FTP proprio: il server lo fornisce il payload caricato
-dopo il jailbreak, quasi sempre **ftpsrv** (porta 2121; dalla versione 1.16-ng supporta anche 13.60).
-Il client è stato scritto leggendo il sorgente di ftpsrv e gestisce le sue particolarità:
+Su firmware 13.60 (e in generale con Relapse, 7.00–13.60) la PS5 non ha un FTP proprio.
+Il server lo fornisce un payload. Il client è stato scritto leggendo il sorgente dei due
+server più usati e ne gestisce le particolarità.
 
-| Particolarità di ftpsrv | Come la gestiamo |
-|---|---|
-| `MLSD` ignora il percorso ed elenca la cartella corrente | sempre `CWD <percorso>` e poi `MLSD` senza argomenti |
-| `DELE` risponde `226` (non `250`): `ftplib.delete()` darebbe errore | accettiamo qualsiasi risposta 2xx |
-| `RMD` non è ricorsivo | eliminazione ricorsiva lato client: file, poi cartelle dal basso |
-| solo modalità passiva `PASV`, niente `EPSV` | PASV IPv4, IP preso dalla connessione di controllo |
-| `USER` → `230` subito, `PASS` non esiste | login anonimo compatibile |
-| voci `.` e `..` nel listing, link simbolici non distinguibili | filtrate; `/data` riconosciuto come alias di `/user/data` (non contato due volte) |
-| un thread per client | scansione con più connessioni in parallelo (default 4) |
+| Server | Particolarità | Come la gestiamo |
+|---|---|---|
+| **plugin FTP di onionHEN** (ftpsrv 1.16-ng, porta 1337) | `RNTO` tra dischi diversi avvia uno **spostamento in background** ("250 Move started in background"); nel frattempo gli altri comandi rispondono `450` | lo spostamento viene seguito fino alla fine, con l'avanzamento in byte |
+| | link simbolici `OS.unix=slink:` nel MLSD, `/proc` virtuale (dove `DELE` uccide i processi!) | link non seguiti e non contati due volte; `/proc` escluso e bloccato |
+| | spazio libero con `AVBL`/`XQUOTA` | mostrato nella Panoramica |
+| **ftpsrv** (ps5-payload-dev, porta 2121) | `MLSD` ignora il percorso | sempre `CWD <percorso>` e poi `MLSD` |
+| | `DELE`/`RMD` rispondono `226` | accettata qualsiasi risposta 2xx |
+| | `RMD` non ricorsivo, `RNTO` tra dischi diversi → errore | eliminazione ricorsiva lato client; messaggio chiaro per lo spostamento tra dischi |
+| | solo `PASV`, `USER` → `230` senza `PASS` | supportato |
+| tutti | server senza `MLSD` | passaggio automatico a `LIST` (formati Unix e DOS) |
 
-Se il server non supporta `MLSD` (alcune versioni di etaHEN e altri server), si passa
-automaticamente a `LIST` (formati Unix e DOS). Le cartelle non leggibili vengono
-segnalate senza bloccare la scansione.
+Inoltre:
+- **Connessione instabile**: ogni connessione persa viene ripristinata e la cartella riletta.
+  Prima di ripetere un comando distruttivo l'app verifica se era già stato eseguito.
+- **Scansione interrotta**: se la connessione cade durante la prima scansione,
+  i dati letti fino a quel momento vengono mostrati comunque, segnalati come *incompleti*.
+- Le cartelle non leggibili vengono segnalate senza bloccare la scansione.
 
-> ⚠️ Finora i test sono stati fatti con un server FTP finto che riproduce ftpsrv
-> (`tests/fake_ps5_ftp.py`), non su una console vera. Alla prima connessione
-> con la PS5 usa il pulsante **Test** per controllare la compatibilità.
+### ShadowMount, kstuff, etaHEN, ps5upload
 
-## Funzioni
+- **ShadowMount(Plus)**: l'app legge `/user/app/<ID>/mount.lnk` e `mount_img.lnk`. Così
+  la cartella o l'immagine (`.ffpkg`, `.exfat`, `.ffpfs`) da cui gira un gioco non viene mai
+  proposta come "residuo"; è segnata **🎮 in uso (ShadowMount)** e per modificarla
+  bisogna scrivere una parola di conferma. Prima di ogni azione questi collegamenti vengono
+  **riletti dal vivo** sulla PS5. I mount (`/mnt/shadowmnt`, `/system_ex/app/<ID>`) non vengono
+  contati due volte.
+- Configurazioni di etaHEN, onionHEN, ShadowMount e kstuff: modificabili solo con conferma scritta.
+- **ps5upload** non interferisce: usa porte proprie. Le sue cartelle di destinazione
+  (homebrew, `ps5upload` su USB) sono incluse nella ricerca dei residui.
 
-- **Lista stile Esplora**: Nome | Dimensione | barra % | Tipo | Data, tutte le colonne ordinabili
-  (di default per dimensione decrescente). Breadcrumb, doppio clic per entrare, pulsante **Su**/Backspace.
-- **Cache + scansione automatica**: all'apertura mostra subito l'ultima cache (*"Dati del: …"*)
-  e avvia una nuova scansione in background, poi aggiorna la vista da sola.
-  Il pulsante **Riscansiona** (F5) rifà la scansione completa;
-  **Aggiorna cartella** rilegge dal vivo solo la cartella corrente.
-- **Treemap**: vista alternativa a rettangoli proporzionali.
-- **Riepilogo**: totale, SSD interno, memorie estese (`/mnt/extN`), USB (`/mnt/usbN`).
-  Lo spazio libero non viene mostrato perché il server FTP non lo comunica.
-- **Gestione file**: selezione multipla (checkbox, Ctrl/Shift+clic), Elimina (Canc), Sposta, Rinomina (F2).
-- **Residui/doppioni**: confronta i title ID (`PPSA`, `CUSA`, `PCSA`, …) dei giochi in
-  `/user/app` (e `/mnt/extN/user/app`) con `/data/homebrew`, `/data/etaHEN/games`,
-  `/mnt/usbN/homebrew`, ecc. Ogni corrispondenza viene classificata così:
-  - *residuo installer* (`.ava-part`, `.pkg`, `.part`, archivi…)
-  - *possibile doppione* (copia completa già installata)
-  - *gioco montato da qui*, **non** un residuo: la copia in `/user/app` è minuscola,
-    quindi il gioco gira dal dump (ShadowMount/etaHEN)
+> ⚠️ I test sono stati fatti con un server FTP finto che riproduce fedelmente ftpsrv e il
+> plugin di onionHEN (`tests/fake_ps5_ftp.py`), non su una console vera. Alla prima
+> connessione usa **Test compatibilità** e, in caso di problemi, copia il rapporto.
 
-  L'app segnala soltanto e non cancella mai nulla da sola. Propone il test sicuro
-  "rinomina in _OLD → riavvia → avvia il gioco".
+## Interfaccia
+
+- **Panoramica**: un riquadro per ogni disco (SSD interno, memorie estese, USB) con lo spazio
+  occupato, lo spazio libero se il server lo fornisce, quanto puoi liberare e i giochi più pesanti.
+- **Esplora file**: Nome | Dimensione | Peso nella cartella | Tipo | Modificato, ordinabile per colonna
+  (di default per dimensione decrescente). Ci sono anche il breadcrumb, un filtro e la vista **Mappa** (treemap).
+  Entri in una cartella con doppio clic o clic sul nome; il **tasto destro** apre il menu delle azioni.
+  Accanto alle cartelle dei giochi compare il loro nome (letto da `param.json`).
+- **Giochi**: tutti i giochi installati con nome, posizione e peso, incluse patch e DLC.
+  Per ognuno vedi dove sono i suoi file.
+- **Residui**: segnalazioni per title ID (`PPSA`, `CUSA`, `PCSA`…) tra `/user/app` e
+  `/data/homebrew`, `/data/etaHEN/games`, `/mnt/usbN/homebrew`, `/mnt/extN/...`:
+  - *residuo di installazione* (`.ava-part`, `.pkg`, `.part`, archivi…)
+  - *possibile doppione* di un gioco già installato
+  - *gioco montato*: **non** è un residuo, è mostrato a parte
+  
+  L'app non cancella mai nulla da sola. Per ogni residuo propone il test sicuro
+  **"Rinomina in _OLD"**: rinomini, riavvii la PS5 e avvii il gioco; se funziona, elimini.
+- Scorciatoie: F5 per riscansionare, Backspace per salire, Canc per eliminare, F2 per rinominare, Invio per aprire.
+- All'apertura vedi subito i dati salvati (*"Dati del …"*) mentre l'app li aggiorna in background.
 
 ## Sicurezza (regola d'oro)
 
 - La cache serve **solo per la visualizzazione**.
 - Prima di ogni azione l'app **verifica dal vivo** sulla PS5 gli elementi scelti
-  (dimensione e numero di file reali). Se qualcosa è cambiato rispetto alla cache,
-  te lo dice e aggiorna la vista.
-- Subito prima di eseguire ricontrolla ogni elemento. Se è sparito o cambiato,
-  **non agisce** su quell'elemento.
-- La conferma esplicita mostra nome, dimensione, numero di file e avvisa che l'operazione è irreversibile.
-- **Cartelle di sistema bloccate**: `/system*`, `/preinst*`, `/update`, `/dev`, `/user/home`,
-  `/user/system`, `/mnt/sandbox`, i punti di mount e le cartelle di primo livello.
-  Per le cartelle delicate (giochi in `/user/app`, patch, DLC, configurazione di etaHEN)
-  devi digitare `ELIMINA` / `CONFERMO`.
-- Le azioni eseguite vengono registrate in `actions.log`.
+  (dimensione e numero di file reali) e i collegamenti di ShadowMount.
+  Se qualcosa è cambiato, lo segnala e aggiorna la vista.
+- La conferma mostra nome, dimensione e numero di file, e avvisa che l'operazione è irreversibile.
+- **Cartelle di sistema bloccate**: `/system*`, `/preinst*`, `/update`, `/dev`, `/proc`,
+  `/user/home`, `/user/system`, `/user/license`, `/user/settings`, `/mnt/sandbox`,
+  `/mnt/shadowmnt`, i punti di mount e le cartelle di primo livello.
+- Per le cartelle delicate devi scrivere `ELIMINA` o `CONFERMO`. Sono i giochi in `/user/app`,
+  patch, DLC, salvataggi, le configurazioni dei payload e le sorgenti di ShadowMount.
+- Una sola operazione distruttiva alla volta. Le azioni sono registrate in `actions.log`.
 - L'interfaccia ascolta solo su `127.0.0.1` ed è protetta da un token: un sito web
   aperto nel browser non può impartire comandi alla PS5.
 
@@ -94,31 +113,22 @@ Dati locali (configurazione, profili, cache, log):
 ## Sviluppo
 
 ```bash
-python -m unittest discover -s tests -v                 # test (server finto ftpsrv + variante solo-LIST)
-python tests/fake_ps5_ftp.py /tmp/fakeps5 2121          # finta PS5 per provare la UI senza console
+python -m unittest discover -s tests -v                    # test (finta PS5: ftpsrv, onionHEN, solo-LIST)
+python tests/fake_ps5_ftp.py /tmp/fakeps5 1337 onion       # finta PS5 per provare la UI senza console
 ```
 
 Struttura:
 
 ```
 ps5space/
-  ftpclient.py   client FTP robusto (MLSD/LIST, quirk ftpsrv, riconnessione)
-  listing.py     parser MLSD / LIST (Unix e DOS)
-  scanner.py     scansione ricorsiva parallela, alias, esclusioni
+  ftpclient.py   client FTP robusto (MLSD/LIST, particolarità dei server, riconnessione, test, ricerca in rete)
+  listing.py     parser MLSD / LIST (Unix e DOS, link simbolici)
+  scanner.py     scansione ricorsiva parallela, alias, mount, esclusioni
   tree.py        albero + dimensioni bottom-up + cache JSON
+  ps5info.py     nomi dei giochi, collegamenti ShadowMount, spazio dei dischi
   residues.py    rilevamento residui per title ID
   ops.py         elimina/sposta/rinomina con verifica dal vivo e protezioni
   session.py     stato della console collegata
   server.py      server HTTP locale + API JSON
   static/        interfaccia (HTML/CSS/JS senza dipendenze)
 ```
-
-## Roadmap
-
-1. ✅ MVP visualizzazione
-2. ✅ Cache e aggiornamento
-3. ✅ Gestione file con protezioni
-4. ✅ Rilevamento residui
-5. 🟡 Rifinitura: treemap ✅, selezione multipla ✅, riepilogo ✅. Da fare:
-   spostamento tra dischi diversi (copia + elimina) e nomi dei giochi letti da `param.json`
-6. ⏳ Eseguibile `.exe` (PyInstaller) e payload da eseguire sulla console

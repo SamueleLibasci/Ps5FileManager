@@ -19,8 +19,8 @@ from typing import Optional
 from urllib.parse import parse_qs, urlparse
 
 from . import __version__
-from .config import APP_NAME, Config
-from .ftpclient import test_connection
+from .config import APP_NAME, Config, cache_path
+from .ftpclient import discover, find_port, probe, test_connection
 from .session import Session
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -38,13 +38,35 @@ class App:
             # All'apertura: mostra subito la cache e avvia la riscansione in background.
             self.session = Session(cfg, last, auto_scan=auto_scan)
 
-    def connect(self, name: str, host: str, port: int) -> Session:
+    def connect(self, name: str, host: str, port: int) -> dict:
+        """Verifica che la PS5 risponda (provando anche le porte comuni) prima
+        di aprire la sessione. Se non risponde ma ci sono dati salvati, li mostra."""
+        note = None
+        reachable = True
+        if probe(host, port, 4.0) is None:
+            alt = find_port(host, None, 3.0)
+            if alt:
+                note = (f"Sulla porta {port} non risponde nessun server FTP, ma sulla porta "
+                        f"{alt} sì: uso la porta {alt}.")
+                port = alt
+            else:
+                reachable = False
         with self.lock:
-            prof = self.cfg.upsert_profile(name, host, port)
+            prev = self.cfg.get_profile(name) if name else None
+            if not reachable:
+                if not os.path.exists(cache_path(host, port)):
+                    raise ValueError(
+                        f"La PS5 ({host}) non risponde su nessuna porta FTP comune "
+                        f"(1337, 2121, 21). Controlla che: 1) il jailbreak sia attivo e il "
+                        f"plugin/payload FTP avviato (onionHEN: Toolbox → Plugins → FTP Server); "
+                        f"2) l'IP sia giusto (PS5: Impostazioni → Rete → Stato connessione); "
+                        f"3) PC e PS5 siano sulla stessa rete.")
+                note = "La PS5 non risponde: mostro gli ultimi dati salvati (senza scansione)."
+            prof = self.cfg.upsert_profile(name or (prev or {}).get("name", ""), host, port)
             if self.session:
                 self.session.close()
-            self.session = Session(self.cfg, prof, auto_scan=self.auto_scan)
-            return self.session
+            self.session = Session(self.cfg, prof, auto_scan=self.auto_scan and reachable)
+            return {"note": note, "port": port, "reachable": reachable}
 
     def state(self) -> dict:
         s = self.session
@@ -55,7 +77,8 @@ class App:
             "active": s.profile if s else None,
             "session": s.status() if s else None,
             "settings": {k: self.cfg[k] for k in
-                         ("scan_workers", "timeout", "exclude", "residue_roots", "aliases")},
+                         ("scan_workers", "timeout", "exclude", "residue_roots", "aliases",
+                          "default_port")},
         }
 
 
@@ -133,6 +156,8 @@ def make_handler(app: App, port_ref: dict):
                     return self._json(s.listing(q.get("path", "/")))
                 if url.path == "/api/residues":
                     return self._json({"residues": s.residues})
+                if url.path == "/api/games":
+                    return self._json({"games": s.games()})
                 if url.path == "/api/job":
                     job = s.ops.job(q.get("id", ""))
                     if not job:
@@ -155,17 +180,21 @@ def make_handler(app: App, port_ref: dict):
                 if url.path == "/api/connect":
                     host = str(b.get("host", "")).strip()
                     try:
-                        port = int(b.get("port") or 2121)
+                        port = int(b.get("port") or app.cfg["default_port"])
                     except ValueError:
                         return self._err("Porta non valida")
                     if not host:
                         return self._err("Inserisci l'indirizzo IP della PS5")
-                    app.connect(str(b.get("name", "")), host, port)
-                    return self._json(app.state())
+                    res = app.connect(str(b.get("name", "")), host, port)
+                    return self._json(dict(app.state(), connect=res))
                 if url.path == "/api/test":
                     host = str(b.get("host", "")).strip()
-                    port = int(b.get("port") or 2121)
+                    if not host:
+                        return self._err("Inserisci l'indirizzo IP della PS5")
+                    port = int(b.get("port") or app.cfg["default_port"])
                     return self._json(test_connection(host, port))
+                if url.path == "/api/discover":
+                    return self._json({"found": discover()})
                 if url.path == "/api/profile/delete":
                     app.cfg.delete_profile(str(b.get("name", "")))
                     return self._json(app.state())

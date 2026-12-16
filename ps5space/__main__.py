@@ -9,7 +9,7 @@ import webbrowser
 
 from . import __version__
 from .config import APP_NAME, Config, data_dir
-from .ftpclient import test_connection
+from .ftpclient import find_port, test_connection
 
 
 def main(argv=None) -> int:
@@ -19,21 +19,23 @@ def main(argv=None) -> int:
     ap.add_argument("--no-autoscan", action="store_true",
                     help="non avviare la scansione automatica all'apertura")
     ap.add_argument("--test", metavar="IP[:PORTA]",
-                    help="test di compatibilità del server FTP della PS5 ed esci")
+                    help="test di compatibilità del server FTP della PS5 ed esci (porta automatica se omessa)")
     args = ap.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):
+        try:  # console di Windows: niente crash su caratteri non rappresentabili
+            stream.reconfigure(errors="replace")
+        except Exception:
+            pass
 
     if args.test:
         host, _, port = args.test.partition(":")
-        res = test_connection(host, int(port or 2121))
-        if res["ok"]:
-            print(f"OK — connesso in {res['elapsed_ms']} ms")
-            print(f"Benvenuto server : {res['welcome'].splitlines()[0] if res['welcome'] else '-'}")
-            print(f"FEAT             : {', '.join(res['features']) or '(nessuna)'}")
-            print(f"Listing usato    : {res['listing_mode']}")
-            print(f"Contenuto di /   : {', '.join(res['root_entries'])}")
-            return 0
-        print("ERRORE:", res["error"])
-        return 1
+        if not port:
+            port = find_port(host, None, 3.0) or 1337
+        res = test_connection(host, int(port))
+        print(res.get("report", ""))
+        print()
+        print("RISULTATO:", "OK" if res["ok"] else "ERRORE — " + str(res.get("error", "")))
+        return 0 if res["ok"] else 1
 
     from .server import App, serve
     cfg = Config()
