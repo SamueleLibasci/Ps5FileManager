@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="token" content="__TOKEN__">
+<title>PS5 Space Explorer</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">PS5 <b>Space Explorer</b> <span class="ver">v__VERSION__</span></div>
+  <form id="connForm" class="conn" autocomplete="off">
+    <select id="profileSel" title="Console salvate"></select>
+    <input id="host" placeholder="IP PS5 (es. 192.168.1.50)" required>
+    <input id="port" type="number" min="1" max="65535" value="2121" title="Porta FTP (ftpsrv: 2121, etaHEN: 1337)">
+    <input id="pname" placeholder="Nome (opz.)" class="pname">
+    <button type="submit" class="btn">Collega</button>
+    <button type="button" id="testBtn" class="btn ghost" title="Test di compatibilità del server FTP">Test</button>
+  </form>
+  <div class="scanbox">
+    <div id="dataStatus" class="datastatus">Nessuna PS5 collegata</div>
+    <button id="rescanBtn" class="btn primary big" disabled>⟳ Riscansiona</button>
+    <button id="cancelScanBtn" class="btn ghost hidden">Annulla</button>
+    <button id="settingsBtn" class="btn ghost icon" title="Impostazioni">⚙</button>
+  </div>
+</header>
+
+<div id="scanBar" class="scanbar hidden"><div class="scanbar-fill"></div><span id="scanText"></span></div>
+
+<section class="summary" id="summary"></section>
+
+<nav class="toolbar">
+  <button id="upBtn" class="btn ghost" title="Su (Backspace)">↑ Su</button>
+  <div id="crumbs" class="crumbs"></div>
+  <div class="spacer"></div>
+  <button id="refreshDirBtn" class="btn ghost" title="Rilegge dal vivo solo questa cartella">↻ Aggiorna cartella</button>
+  <div class="seg">
+    <button id="viewList" class="active">Lista</button>
+    <button id="viewMap">Treemap</button>
+  </div>
+  <button id="residuesBtn" class="btn warn-btn">Residui <span id="resCount" class="pill">0</span></button>
+</nav>
+
+<div class="actions" id="actionsBar">
+  <span id="selInfo">Nessuna selezione</span>
+  <button id="renameBtn" class="btn ghost" disabled>Rinomina</button>
+  <button id="moveBtn" class="btn ghost" disabled>Sposta…</button>
+  <button id="deleteBtn" class="btn danger" disabled>Elimina…</button>
+  <span class="curinfo" id="curInfo"></span>
+</div>
+
+<main id="main">
+  <div id="listView">
+    <table class="files">
+      <thead>
+        <tr>
+          <th class="c-chk"><input type="checkbox" id="chkAll" title="Seleziona tutto"></th>
+          <th data-sort="name">Nome</th>
+          <th data-sort="size" class="c-size">Dimensione</th>
+          <th data-sort="size" class="c-bar">%</th>
+          <th data-sort="type" class="c-type">Tipo</th>
+          <th data-sort="mtime" class="c-date">Data</th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div id="emptyMsg" class="empty hidden"></div>
+  </div>
+  <div id="mapView" class="hidden"><div id="treemap"></div></div>
+</main>
+
+<!-- Modale generico -->
+<div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-box">
+    <h2 id="modalTitle"></h2>
+    <div id="modalBody"></div>
+    <div class="modal-actions" id="modalActions"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<script src="/app.js"></script>
+</body>
+</html>
