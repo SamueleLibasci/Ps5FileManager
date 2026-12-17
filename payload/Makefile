@@ -7,12 +7,12 @@ ELF := ps5space-agent.elf
 
 all: $(ELF)
 
+# stesse opzioni di ftpsrv-ps5.elf: stesse librerie, nessuno strip
 $(ELF): agent.c
 ifndef PS5_PAYLOAD_SDK
 	$(error PS5_PAYLOAD_SDK non definito: scarica https://github.com/ps5-payload-dev/sdk)
 endif
-	$(PS5_PAYLOAD_SDK)/bin/prospero-clang -Wall -Werror -O2 -o $@ $< -lkernel_sys
-	$(PS5_PAYLOAD_SDK)/bin/prospero-strip $@
+	$(PS5_PAYLOAD_SDK)/bin/prospero-clang -Wall -Werror -O2 -o $@ $<
 
 host: agent-host
 

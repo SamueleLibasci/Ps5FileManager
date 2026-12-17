@@ -29,7 +29,7 @@ from .listing import Entry
 AGENT_PORT = 9314
 ELFLDR_PORT = 9021
 AGENT_PROTO = 1
-AGENT_VERSION = "1.0.0"          # versione dell'ELF incluso (payload/agent.c)
+AGENT_VERSION = "1.0.1"          # versione dell'ELF incluso (payload/agent.c)
 PAYLOAD_NAME = "ps5space-agent.elf"
 
 # errno che significano "non esiste" (Linux e FreeBSD hanno gli stessi valori)

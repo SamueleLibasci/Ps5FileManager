@@ -54,10 +54,10 @@
 #  include <ps5/kernel.h>
 #endif
 
-#define AGENT_VERSION "1.0.0"
+#define AGENT_VERSION "1.0.1"
 #define AGENT_PROTO   1
 #define AGENT_PORT    9314
-#define MAX_CLIENTS   8
+#define MAX_CLIENTS   16
 #define MAX_LINE      65536
 #define PBUF          4096           /* lunghezza massima di un percorso */
 #define MAX_DEPTH     64
@@ -327,6 +327,23 @@ out_mount(client_t *c, const char *on, const char *fstype, unsigned long long to
   out_str(c, "\n");
 }
 
+#ifndef AGENT_HOST
+/* Totale come lo mostra la PS5: senza la riserva del filesystem
+   (f_bfree - f_bavail, ~10% su /user); libero = spazio scrivibile. */
+static void
+out_statfs(client_t *c, const struct statfs *f) {
+  unsigned long long bs = f->f_bsize > 0 ? (unsigned long long)f->f_bsize : 0;
+  unsigned long long blocks = f->f_blocks;
+  unsigned long long bfree = f->f_bfree > 0 ? (unsigned long long)f->f_bfree : 0;
+  unsigned long long avail = f->f_bavail > 0 ? (unsigned long long)f->f_bavail : 0;
+  if(!bs || !blocks || f->f_mntonname[0] != '/') return;
+  if(bfree > blocks) bfree = blocks;
+  if(avail > bfree) avail = bfree;
+  unsigned long long total = blocks - (bfree - avail);
+  out_mount(c, f->f_mntonname, f->f_fstypename, total * bs, avail * bs, f->f_mntfromname);
+}
+#endif
+
 static void
 cmd_df(client_t *c) {
 #ifdef AGENT_HOST
@@ -349,21 +366,40 @@ cmd_df(client_t *c) {
   }
   send_end(c);
 #else
-  struct statfs *buf = NULL;
-  int n = getmntinfo(&buf, MNT_NOWAIT);
-  if(n < 0) {
-    send_err(c, errno, "getmntinfo");
-    return;
+  /* Come ShadowMountPlus / PS5-Upload-Suite: tabella dei mount con getfsstat
+     (buffer nostro: getmntinfo usa memoria statica, non adatta ai thread),
+     più statfs sui percorsi noti nel caso la tabella non li mostri. */
+  static const char *cand[] = {"/user", "/system_data", "/data", "/mnt/ext0", "/mnt/ext1",
+                               "/mnt/usb0", "/mnt/usb1", "/mnt/usb2", "/mnt/usb3",
+                               "/mnt/usb4", "/mnt/usb5", "/mnt/usb6", "/mnt/usb7", NULL};
+  struct statfs *mnt = NULL;
+  int n = getfsstat(NULL, 0, MNT_NOWAIT);
+  if(n > 0) {
+    size_t cap = (size_t)n + 16;
+    mnt = calloc(cap, sizeof *mnt);
+    if(mnt) {
+      n = getfsstat(mnt, (long)(cap * sizeof *mnt), MNT_NOWAIT);
+      if(n < 0) n = 0;
+    } else {
+      n = 0;
+    }
+  } else {
+    n = 0;
   }
   send_ok(c);
   for(int i = 0; i < n; i++) {
-    long long avail = (long long)buf[i].f_bavail;
-    if(avail < 0) avail = 0;
-    out_mount(c, buf[i].f_mntonname, buf[i].f_fstypename,
-              (unsigned long long)buf[i].f_blocks * buf[i].f_bsize,
-              (unsigned long long)avail * buf[i].f_bsize, buf[i].f_mntfromname);
+    out_statfs(c, &mnt[i]);
   }
-  /* getmntinfo restituisce memoria statica: non va liberata */
+  for(int i = 0; cand[i]; i++) {
+    struct statfs sf;
+    int seen = 0;
+    if(statfs(cand[i], &sf)) continue;
+    for(int j = 0; j < n && !seen; j++) {
+      seen = !strcmp(mnt[j].f_mntonname, sf.f_mntonname);
+    }
+    if(!seen) out_statfs(c, &sf);
+  }
+  free(mnt);
   send_end(c);
 #endif
 }
@@ -478,6 +514,7 @@ typedef struct scan {
   client_t *c;
   char real[PBUF];
   char ps5[PBUF];
+  char target[PBUF];   /* fuori dalla ricorsione: niente PBUF per livello */
   char **excl;
   int nexcl;
   vis_t *tab;          /* tabella hash (dev, ino) -> primo percorso */
@@ -588,8 +625,8 @@ scan_dir(scan_t *s, int depth) {
           }
         }
       } else if(t == 'l') {
-        char target[PBUF];
-        if(read_link(s->real, target, sizeof target) < 0) target[0] = 0;
+        char *target = s->target;
+        if(read_link(s->real, target, PBUF) < 0) target[0] = 0;
         out_fmt(c, "l\t%lld\t", mtime_of(&st));
         out_esc(c, s->ps5);
         out_str(c, "\t");
@@ -651,6 +688,8 @@ typedef struct rmstat {
   client_t *c;
   unsigned long long files, dirs, bytes, errors;
   time_t last;
+  dev_t dev;            /* disco della cartella da eliminare */
+  int   dev_set;
 } rmstat_t;
 
 static void
@@ -681,6 +720,15 @@ rm_tree(rmstat_t *r, char *real, int depth) {
   if(r->c && r->c->dead) return;
   if(lstat(real, &st)) {
     rm_error(r, errno, real);
+    return;
+  }
+  if(!r->dev_set) {
+    r->dev = st.st_dev;
+    r->dev_set = 1;
+  } else if(S_ISDIR(st.st_mode) && st.st_dev != r->dev) {
+    /* punto di mount (es. ShadowMount) dentro la cartella: mai eliminare
+       il contenuto di un altro disco */
+    rm_error(r, EXDEV, real);
     return;
   }
   if(S_ISDIR(st.st_mode) && depth < MAX_DEPTH) {
@@ -832,12 +880,16 @@ typedef struct cp {
   time_t last;
   int err;
   int created;          /* la destinazione principale è stata creata da noi */
+  dev_t dev;            /* disco della sorgente */
+  int dev_set;
   char errpath[PBUF];
+  char target[PBUF];
   char *buf;
 } cp_t;
 
+/* real è un buffer PBUF modificabile (riportato com'era all'uscita) */
 static void
-du(const char *real, unsigned long long *bytes, int depth) {
+du(char *real, unsigned long long *bytes, int depth) {
   struct stat st;
   if(lstat(real, &st)) return;
   if(S_ISREG(st.st_mode)) {
@@ -847,12 +899,14 @@ du(const char *real, unsigned long long *bytes, int depth) {
   if(!S_ISDIR(st.st_mode) || depth > MAX_DEPTH) return;
   DIR *d = opendir(real);
   if(!d) return;
-  char child[PBUF];
+  size_t rl = strlen(real);
   struct dirent *e;
   while((e = readdir(d))) {
     if(!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-    snprintf(child, sizeof child, "%s/%s", real, e->d_name);
-    du(child, bytes, depth + 1);
+    if(rl + strlen(e->d_name) + 2 >= PBUF) continue;
+    snprintf(real + rl, PBUF - rl, "/%s", e->d_name);
+    du(real, bytes, depth + 1);
+    real[rl] = 0;
   }
   closedir(d);
 }
@@ -933,6 +987,13 @@ cp_tree(cp_t *k, char *src, char *dst, int depth) {
     cp_fail(k, errno, src);
     return;
   }
+  if(!k->dev_set) {
+    k->dev = st.st_dev;
+    k->dev_set = 1;
+  } else if(S_ISDIR(st.st_mode) && st.st_dev != k->dev) {
+    cp_fail(k, EXDEV, src);       /* mount annidato: non si sposta */
+    return;
+  }
   if(S_ISDIR(st.st_mode)) {
     if(depth > MAX_DEPTH) {
       cp_fail(k, ELOOP, src);
@@ -965,8 +1026,8 @@ cp_tree(cp_t *k, char *src, char *dst, int depth) {
     }
     closedir(d);
   } else if(S_ISLNK(st.st_mode)) {
-    char target[PBUF];
-    ssize_t n = readlink(src, target, sizeof target - 1);
+    char *target = k->target;
+    ssize_t n = readlink(src, target, PBUF - 1);
     if(n < 0) {
       cp_fail(k, errno, src);
       return;
@@ -1167,6 +1228,35 @@ ask_previous_to_quit(void) {
   close(fd);
 }
 
+#ifndef AGENT_HOST
+#include <sys/sysctl.h>
+/* Se un agente vecchio è bloccato e non risponde a BYE: lo si termina come fa
+   ftpsrv con le sue copie (stesso metodo, stessi offset di kinfo_proc). */
+static void
+kill_previous(void) {
+  int mib[4] = {1, 14, 8, 0};
+  pid_t me = getpid();
+  size_t size = 0;
+  if(sysctl(mib, 4, NULL, &size, NULL, 0) || !size) return;
+  size += 16 * 1024;
+  uint8_t *buf = malloc(size);
+  if(!buf) return;
+  if(!sysctl(mib, 4, buf, &size, NULL, 0)) {
+    for(uint8_t *p = buf; p + 460 < buf + size;) {
+      int sz = *(int*)p;
+      if(sz <= 0) break;
+      pid_t pid = *(pid_t*)&p[72];
+      const char *tdname = (const char*)&p[447];
+      if(pid != me && !strncmp(tdname, "ps5space-agent", 15)) {
+        kill(pid, SIGKILL);
+      }
+      p += sz;
+    }
+  }
+  free(buf);
+}
+#endif
+
 static void
 announce(void) {
   struct ifaddrs *ifa = NULL, *i;
@@ -1223,6 +1313,9 @@ main(int argc, char *argv[]) {
     close(srv);
     srv = -1;
     if(attempt == 0) ask_previous_to_quit();
+#ifndef AGENT_HOST
+    if(attempt == 2) kill_previous();
+#endif
     sleep(1);
   }
   if(srv < 0) {
@@ -1254,6 +1347,9 @@ main(int argc, char *argv[]) {
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &(int){1}, sizeof(int));
     struct timeval tv = {600, 0};      /* 10 minuti senza comandi: chiude */
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    struct timeval stv = {120, 0};     /* PC sparito durante un invio */
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &stv, sizeof stv);
+    setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &(int){1}, sizeof(int));
     client_t *c = calloc(1, sizeof *c);
     if(!c) {
       close(fd);
@@ -1267,7 +1363,7 @@ main(int argc, char *argv[]) {
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    pthread_attr_setstacksize(&attr, 512 * 1024);
+    pthread_attr_setstacksize(&attr, 1024 * 1024);
     if(pthread_create(&t, &attr, client_thread, c)) {
       close(fd);
       free(c);

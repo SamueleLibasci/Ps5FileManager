@@ -54,11 +54,17 @@ python -m ps5space --test 192.168.1.50
 `payload/agent.c` è un payload per PS5 (SDK [ps5-payload-dev](https://github.com/ps5-payload-dev/sdk))
 che ascolta sulla porta **9314** con un protocollo testuale semplice. Rispetto all'FTP:
 
-- **spazio libero e totale di ogni disco** (interno, USB, M.2) con `getmntinfo`;
+- **spazio libero e totale di ogni disco** (interno, USB, M.2), letto come fanno
+  ShadowMountPlus e PS5-Upload-Suite (`getfsstat` + `statfs`); il totale esclude la
+  riserva del filesystem, come nelle Impostazioni della PS5;
 - **scansione completa in un'unica richiesta**: la PS5 percorre l'albero da sola e invia
   solo nomi, dimensioni e date, molto più veloce di migliaia di `MLSD`;
 - eliminazione ricorsiva e **spostamento tra dischi** (copia, verifica, elimina) eseguiti
   sulla console, con l'avanzamento mostrato in app;
+- non attraversa mai un altro disco montato dentro la cartella che elimina o sposta
+  (es. i mount di ShadowMount): quel contenuto resta intatto;
+- compilato con le stesse opzioni e librerie di `ftpsrv-ps5.elf`, e usa solo funzioni
+  di sistema già usate dai payload inclusi in Relapse;
 - rete di sicurezza propria: l'agente rifiuta di eliminare o spostare le cartelle di
   primo e secondo livello (`/user/app`, `/mnt/usb0`, …) e le aree di sistema
   (`/system*`, `/preinst*`, `/update`, `/dev`, `/proc`), anche se glielo chiedesse l'app.
