@@ -11,6 +11,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.request
@@ -184,7 +185,8 @@ class ScanTests(FakeServerCase):
         self.assertTrue(t.get("/mnt/shadowmnt").excluded)
         self.assertEqual(t.get("/system_ex/app/PPSA04264").alias_of, "(mount)")
         self.assertLess(t.get("/system_ex").size, 1 * GB)      # il mirror da 30 GB non conta
-        self.assertIn("Permission denied", t.get("/user/home").err)
+        if self.variant != "agent":   # (l'agente di test gira come root: legge tutto)
+            self.assertIn("Permission denied", t.get("/user/home").err)
         self.assertEqual(t.root.size, sum(c.size for c in t.root.children.values() if not c.alias_of))
         self.assertIsNotNone(t.get("/user/data/Musica con spazi/brano à è.mp3"))
 
@@ -203,6 +205,7 @@ class ScanTests(FakeServerCase):
         self.assertEqual(names.get("PPSA38500"), "Grand Theft Auto VI")
         self.assertEqual(names.get("PPSA01325"), "Gioco Esempio (IT)")
         self.assertEqual(names.get("PPSA05555"), "Gioco da USB")     # da app.db
+        self.assertEqual(names.get("CUSA00001"), "Gioco PS4")        # PS4 su memoria estesa
         src = s.mount_sources()
         self.assertEqual(src.get("/user/data/homebrew/PPSA04264-app"), "PPSA04264")
         self.assertEqual(src.get("/mnt/usb0/homebrew/PPSA05555.ffpkg"), "PPSA05555")
@@ -364,8 +367,8 @@ class OpsTests(FakeServerCase):
         self.assertFalse(plan["blocked"], plan["problems"])
         self.assertTrue(any("ALTRO disco" in w for w in plan["warnings"]))
         job = self.run_job(s, plan, wait=30)
-        if self.variant == "onion":
-            # il server copia in background: aspettiamo che finisca davvero
+        if self.variant in ("onion", "agent"):
+            # onion: copia in background; agente: copia, verifica ed elimina
             self.assertTrue(job.results[0]["ok"], job.to_dict())
             self.assertTrue(os.path.exists(self.local("/user/data/homebrew/film/film.mkv")))
             self.assertIsNotNone(s.tree.get("/user/data/homebrew/film"))
@@ -395,6 +398,175 @@ class NoMlsdScanTests(ScanTests):
     variant = "nomlsd"
 
 
+# ---------------------------------------------------------------- agente
+_AGENT_BIN = None
+
+
+def _build_agent() -> str | None:
+    global _AGENT_BIN
+    if _AGENT_BIN is None:
+        out = os.path.join(tempfile.mkdtemp(prefix="agent_"), "agent-host")
+        import subprocess
+        try:
+            subprocess.run(["cc", "-O1", "-pthread", "-o", out,
+                            os.path.join(ROOT, "payload", "agent.c")],
+                           check=True, capture_output=True, timeout=120)
+            _AGENT_BIN = out
+        except (OSError, subprocess.SubprocessError):
+            _AGENT_BIN = ""
+    return _AGENT_BIN or None
+
+
+class _AgentProc:
+    def __init__(self, root: str):
+        import socket
+        import subprocess
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        self.port = s.getsockname()[1]
+        s.close()
+        self.p = subprocess.Popen([_build_agent(), "--root", root, "--port", str(self.port),
+                                   "--fake-devices"], stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL)
+        self.p.stdout.readline()        # "listening PORT"
+
+    def stop(self):
+        self.p.kill()
+        self.p.wait()
+        self.p.stdout.close()
+
+
+class AgentMixin:
+    variant = "agent"
+
+    def setUp(self):
+        if not _build_agent():
+            self.skipTest("compilatore C non disponibile")
+        import ps5space.agent as agentmod
+        self.root = tempfile.mkdtemp(prefix="fakeps5_")
+        build_sample_ps5(self.root)
+        self.srv = _AgentProc(self.root)
+        self._old_port = agentmod.AGENT_PORT
+        agentmod.AGENT_PORT = self.srv.port
+        self.cfg = Config(os.path.join(tempfile.mkdtemp(), "config.json"))
+
+    def tearDown(self):
+        import ps5space.agent as agentmod
+        agentmod.AGENT_PORT = self._old_port
+        self.srv.stop()
+        shutil.rmtree(self.root, ignore_errors=True)
+
+
+class AgentScanTests(AgentMixin, ScanTests):
+    def test_client_basics(self):
+        from ps5space.agent import AgentClient
+        c = AgentClient("127.0.0.1", self.srv.port).connect()
+        self.assertEqual({e.name for e in c.list_dir("/user/app")},
+                         {"PPSA38500", "PPSA01325", "PPSA04264", "PPSA05555"})
+        self.assertIsNone(c.stat("/non/esiste/proprio"))
+        self.assertEqual(c.read_small("/user/app/PPSA04264/mount.lnk").strip(),
+                         b"/data/homebrew/PPSA04264-app")
+        with self.assertRaises(FTPError):
+            c.rename("/user/app", "/user/x")             # protetto anche dall'agente
+        d = c.disk_info("/user/data/homebrew")
+        self.assertGreater(d["total"], 0)
+        self.assertIn("free", d)
+        c.close()
+
+    def test_partial_scan_is_kept_but_marked(self):
+        self.skipTest("non applicabile: l'agente scansiona in un'unica richiesta")
+
+    def test_disk_space_and_speed(self):
+        s = self.session()
+        self.assertEqual(s.tree.meta["listing_mode"], "agente")
+        st = {d["path"]: d for d in s.summary()["storages"]}
+        self.assertGreater(st["/user"]["total"], 0)       # spazio libero ora disponibile
+        self.assertIsNotNone(st["/user"]["free"])
+        self.assertTrue(s.tree.get("/mnt/shadowmnt").excluded)
+
+
+class AgentOpsTests(AgentMixin, OpsTests):
+    pass
+
+
+class AgentLoaderTests(unittest.TestCase):
+    """Finto caricatore ELF (porta 9021 della PS5): riceve l'agente e lo avvia."""
+
+    def setUp(self):
+        import socket
+        import ps5space.agent as agentmod
+        if not _build_agent():
+            self.skipTest("compilatore C non disponibile")
+        self.agentmod = agentmod
+        self.root = tempfile.mkdtemp()
+        build_sample_ps5(self.root)
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        self.agent_port = s.getsockname()[1]
+        s.close()
+        self.loader = socket.socket()
+        self.loader.bind(("127.0.0.1", 0))
+        self.loader.listen(4)
+        self.received: list[int] = []
+        self.procs: list = []
+        self._old = (agentmod.AGENT_PORT, agentmod.ELFLDR_PORT, agentmod.AUTO_SEND)
+        agentmod.AGENT_PORT = self.agent_port
+        agentmod.ELFLDR_PORT = self.loader.getsockname()[1]
+        agentmod.AUTO_SEND = True
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        import subprocess
+        while True:
+            try:
+                c, _ = self.loader.accept()
+            except OSError:
+                return
+            data = b""
+            while True:
+                b = c.recv(65536)
+                if not b:
+                    break
+                data += b
+            c.close()
+            self.received.append(len(data))
+            if data[:4] == b"\x7fELF":
+                self.procs.append(subprocess.Popen(
+                    [_build_agent(), "--root", self.root, "--port", str(self.agent_port)],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+
+    def tearDown(self):
+        a = self.agentmod
+        a.AGENT_PORT, a.ELFLDR_PORT, a.AUTO_SEND = self._old
+        self.loader.close()
+        for p in self.procs:
+            p.kill()
+            p.wait()
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_ensure_agent_sends_payload(self):
+        res = self.agentmod.ensure_agent("127.0.0.1", wait=10)
+        self.assertTrue(res["sent"], res)
+        self.assertEqual(res["version"], self.agentmod.AGENT_VERSION)
+        self.assertEqual(len(self.received), 1)       # nessuna connessione vuota di prova
+        self.assertGreater(self.received[0], 1000)
+        again = self.agentmod.ensure_agent("127.0.0.1", wait=10)
+        self.assertFalse(again["sent"])                # già attivo: non lo reinvia
+
+    def test_client_resends_after_reboot(self):
+        # PS5 riavviata: l'agente non c'è più, il client lo reinvia da solo
+        c = self.agentmod.AgentClient("127.0.0.1").connect()
+        self.assertTrue(c.df())
+        c.close()
+        self.assertEqual(len(self.received), 1)
+
+    def test_no_resend_when_disabled(self):
+        self.agentmod.AUTO_SEND = False
+        with self.assertRaises(FTPError):
+            self.agentmod.AgentClient("127.0.0.1").connect()
+        self.assertEqual(self.received, [])
+
+
 class PortAndServerTests(FakeServerCase):
     variant = "onion"
 
@@ -405,7 +577,12 @@ class PortAndServerTests(FakeServerCase):
 
     def test_http_api_end_to_end(self):
         from ps5space.server import App, serve
-        import threading
+        import ps5space.agent as agentmod
+        # nessun agente/caricatore reale sul PC dei test: porte chiuse
+        old = (agentmod.AGENT_PORT, agentmod.ELFLDR_PORT)
+        agentmod.AGENT_PORT, agentmod.ELFLDR_PORT = 1, 1
+        self.addCleanup(lambda: setattr(agentmod, "AGENT_PORT", old[0]))
+        self.addCleanup(lambda: setattr(agentmod, "ELFLDR_PORT", old[1]))
         app = App(self.cfg, auto_scan=True)
         httpd = serve(app, port=18765)
         port = httpd.server_address[1]

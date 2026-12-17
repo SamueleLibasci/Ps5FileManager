@@ -24,6 +24,7 @@ from typing import Callable, Optional
 
 from . import ps5info
 from .config import actions_log_path
+from .agent import make_client
 from .ftpclient import ConnectionLost, FTPError, PS5FTP, join, normpath
 from .scanner import scan_subtree_live
 from .tree import Node
@@ -153,7 +154,7 @@ class OpsManager:
 
     def _conn(self) -> PS5FTP:
         p = self.s.profile
-        return PS5FTP(p["host"], p["port"], timeout=float(self.s.cfg["timeout"])).connect()
+        return make_client(p["host"], p["port"], timeout=float(self.s.cfg["timeout"])).connect()
 
     def _protection(self, path: str, sources: Optional[dict] = None) -> dict:
         return protection(path, bool(self.s.cfg["unlock_system_paths"]),
@@ -426,8 +427,17 @@ class OpsManager:
                     dst = join(posixpath.dirname(path) or "/", plan["new_name"])
                 else:
                     dst = join(plan["dest"], item["name"])
-                resp = self._safe(conn, lambda: conn.rename(path, dst),
-                                  lambda: conn.stat(path) is None and conn.stat(dst) is not None)
+                try:
+                    resp = self._safe(conn, lambda: conn.rename(path, dst),
+                                      lambda: conn.stat(path) is None and conn.stat(dst) is not None)
+                except FTPError as e:
+                    if getattr(conn, "is_agent", False) and action == "move" and \
+                            getattr(e, "errno", None) == 18:
+                        # dischi diversi: la PS5 copia, verifica e poi elimina
+                        _move_agent_impl(self, conn, job, path, dst, item, res)
+                        job.done = job.total
+                        return res
+                    raise
                 if "background" in str(resp).lower():
                     self._wait_background_move(conn, job, path, dst, item, res)
                 else:
@@ -446,6 +456,9 @@ class OpsManager:
             res["error"] = msg
             self.s.request_refresh(path)
         return res
+
+    def _delete_agent(self, conn, job: Job, path: str, res: dict) -> None:
+        _delete_agent_impl(self, conn, job, path, res)
 
     def _wait_background_move(self, conn: PS5FTP, job: Job, src: str, dst: str,
                               item: dict, res: dict) -> None:
@@ -494,6 +507,8 @@ class OpsManager:
         res.update(ok=True, dest=dst, note="spostato tra dischi (in background dalla PS5)")
 
     def _delete(self, conn: PS5FTP, job: Job, path: str, is_dir: bool, res: dict) -> None:
+        if getattr(conn, "is_agent", False):
+            return self._delete_agent(conn, job, path, res)
         if not is_dir:
             self._safe(conn, lambda: conn.delete_file(path), lambda: conn.stat(path) is None)
             job.done += 1
@@ -542,6 +557,79 @@ class OpsManager:
         else:
             res["ok"] = True
             self.s.apply_remove(path)
+
+
+class _Cancelled(Exception):
+    pass
+
+
+def _delete_agent_impl(ops: "OpsManager", conn, job: Job, path: str, res: dict) -> None:
+    base = job.done
+
+    def progress(count: int, _bytes: int) -> None:
+        job.done = base + count
+        if job.cancel.is_set():
+            raise _Cancelled()
+    try:
+        r = conn.delete_tree(path, progress)
+    except _Cancelled:
+        conn.close()            # l'agente si ferma appena se ne accorge
+        res["error"] = "Interrotto: eliminazione parziale."
+        ops.s.request_refresh(path)
+        return
+    except ConnectionLost:
+        # non sappiamo fin dove è arrivata: si ricontrolla dal vivo
+        conn.connect()
+        if conn.stat(path) is None:
+            res["ok"] = True
+            ops.s.apply_remove(path)
+            return
+        raise
+    job.done = base + r["files"] + r["dirs"]
+    if r["errors"]:
+        res["error"] = f"{r['errors']} elementi non eliminati"
+        res["details"] = r["details"][:50]
+        ops.s.request_refresh(path)
+    else:
+        res["ok"] = True
+        ops.s.apply_remove(path)
+
+
+def _move_agent_impl(ops: "OpsManager", conn, job: Job, src: str, dst: str,
+                     item: dict, res: dict) -> None:
+    total = item.get("size") or 0
+    job.note = ("La PS5 copia i dati sull'altro disco, controlla la copia e solo dopo "
+                "elimina l'originale. Se interrompi, la copia parziale viene rimossa.")
+    job.unit = "byte"
+    job.total, job.done = max(total, 1), 0
+
+    def progress(done: int, tot: int) -> None:
+        if tot:
+            job.total = tot
+        job.done = min(done, job.total)
+        job.current = f"{dst} ({_hsize(done)} di {_hsize(job.total)})"
+        if job.cancel.is_set():
+            raise _Cancelled()
+    try:
+        r = conn.move_tree(src, dst, progress)
+    except _Cancelled:
+        conn.close()
+        res["error"] = "Interrotto: l'originale non è stato toccato (copia parziale rimossa)."
+        ops.s.request_refresh(posixpath.dirname(dst) or "/")
+        return
+    if r["status"] == "ok":
+        job.done = job.total
+        ops.s.apply_move(src, dst)
+        ops.s.request_refresh(dst)
+        res.update(ok=True, dest=dst, note="spostato tra dischi dalla PS5")
+    elif r["status"] == "deletefail":
+        res["error"] = ("Copiato, ma l'originale non è stato eliminato del tutto: "
+                        "controlla e cancellalo a mano.")
+        ops.s.request_refresh(src)
+        ops.s.request_refresh(dst)
+    else:
+        res["error"] = f"Copia non riuscita, originale intatto. {r.get('error', '')}".strip()
+        ops.s.request_refresh(posixpath.dirname(dst) or "/")
 
 
 def _disk_of(path: str) -> str:

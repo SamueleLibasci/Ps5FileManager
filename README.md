@@ -1,33 +1,77 @@
 # PS5 Space Explorer
 
-*Un "TreeSize" per la PS5 via FTP.* File manager per PS5 con jailbreak:
+*Un "TreeSize" per la PS5.* File manager per PS5 con jailbreak:
 navigazione stile Esplora File con la **dimensione di ogni cartella sempre visibile**,
-elenco dei giochi con il loro peso, gestione dei file (elimina, sposta, rinomina) e
-**rilevamento dei residui e doppioni** tramite title ID. Riconosce i giochi montati da **ShadowMount**.
+**spazio libero dei dischi**, elenco dei giochi con il loro peso, gestione dei file
+(elimina, sposta, rinomina) e **rilevamento dei residui e doppioni** tramite title ID.
+Riconosce i giochi montati da **ShadowMount**.
 
 App per PC (Python, nessuna dipendenza esterna) con interfaccia web locale.
+Sulla PS5 gira un piccolo **agente** (`ps5space-agent.elf`) che l'app invia da sola:
+non serve nessun server FTP.
 
-## Avvio rapido (Relapse + onionHEN)
+## Avvio rapido
 
-1. Sulla PS5 avvia il jailbreak (**Relapse**) e **onionHEN**.
-2. Attiva il server FTP: **onionHEN → Toolbox → Plugins → FTP Server**. Usa la porta **1337**.
-   - Se usi un altro server FTP: **ftpsrv** (ps5-payload-dev) usa la porta 2121, **etaHEN** la 1337.
-3. Sul PC installa [Python](https://www.python.org/downloads/) (3.9 o più recente).
+1. Sulla PS5 avvia il jailbreak (**Relapse**) e **onionHEN** (o un altro HEN con il
+   caricatore di payload sulla porta **9021**, quello che usa anche ps5upload).
+2. Sul PC installa [Python](https://www.python.org/downloads/) (3.9 o più recente).
    Su Windows, durante l'installazione spunta **"Add python.exe to PATH"**.
-4. Fai doppio clic su **`avvia.bat`** (Windows) o lancia `./avvia.sh` (Linux/macOS), oppure:
+3. Fai doppio clic su **`avvia.bat`** (Windows) o lancia `./avvia.sh` (Linux/macOS), oppure:
    ```bash
    python -m ps5space
    ```
-5. Si apre il browser. Premi **🔍 Cerca la PS5 in rete**, oppure scrivi l'IP della PS5
-   (lo trovi in *Impostazioni → Rete → Stato della connessione*) e premi **Collega**.
+4. Si apre il browser. Scrivi l'IP della PS5 (lo trovi in
+   *Impostazioni → Rete → Stato della connessione*), **lascia vuota la porta** e premi **Collega**.
+5. L'app invia l'agente alla PS5 tramite la porta 9021. Sulla console compare la notifica
+   **"PS5 Space Explorer: agente attivo su IP:9314"** e parte la scansione.
 
-Se la porta indicata è sbagliata, l'app prova da sola le porte più comuni
-(1337, 2121, 21, 2122, 1338). Se qualcosa non va, premi **Test compatibilità**:
-controlla ogni passaggio e produce un rapporto da copiare.
+L'agente resta attivo finché non spegni o riavvii la PS5; le connessioni successive lo
+trovano già pronto. Se l'app viene aggiornata, la nuova versione dell'agente sostituisce
+da sola quella vecchia.
 
+### Invio manuale dell'agente
+
+Se l'invio automatico non funziona (caricatore su un'altra porta, HEN diverso) puoi
+mandare tu il file `ps5space/payload/ps5space-agent.elf` con **ps5upload → Invia payload**,
+con il *Payload manager* o con qualsiasi altro strumento. Poi in app premi Collega con
+l'IP. L'invio automatico si disattiva in **Impostazioni**.
+
+### Senza agente (FTP)
+
+L'app funziona ancora con un server FTP (plugin FTP di onionHEN sulla porta 1337,
+ftpsrv sulla 2121, etaHEN sulla 1337): scrivi la porta nel campo **Porta FTP**.
+Con ftpsrv lo **spazio libero non è disponibile**; con l'agente sì.
+
+Se qualcosa non va, premi **Test compatibilità**: controlla ogni passaggio
+(agente, caricatore 9021, FTP) e produce un rapporto da copiare.
 Il test si può fare anche da terminale:
 ```bash
 python -m ps5space --test 192.168.1.50
+```
+
+## L'agente PS5
+
+`payload/agent.c` è un payload per PS5 (SDK [ps5-payload-dev](https://github.com/ps5-payload-dev/sdk))
+che ascolta sulla porta **9314** con un protocollo testuale semplice. Rispetto all'FTP:
+
+- **spazio libero e totale di ogni disco** (interno, USB, M.2) con `getmntinfo`;
+- **scansione completa in un'unica richiesta**: la PS5 percorre l'albero da sola e invia
+  solo nomi, dimensioni e date, molto più veloce di migliaia di `MLSD`;
+- eliminazione ricorsiva e **spostamento tra dischi** (copia, verifica, elimina) eseguiti
+  sulla console, con l'avanzamento mostrato in app;
+- rete di sicurezza propria: l'agente rifiuta di eliminare o spostare le cartelle di
+  primo e secondo livello (`/user/app`, `/mnt/usb0`, …) e le aree di sistema
+  (`/system*`, `/preinst*`, `/update`, `/dev`, `/proc`), anche se glielo chiedesse l'app.
+
+> ⚠️ Come i server FTP dei payload, l'agente **non ha password**: chiunque sia sulla
+> stessa rete locale può collegarsi alla porta 9314 finché la PS5 è accesa.
+> Usalo sulla rete di casa.
+
+Per ricompilarlo:
+```bash
+export PS5_PAYLOAD_SDK=/percorso/ps5-payload-sdk
+make -C payload install     # crea l'ELF e lo copia in ps5space/payload/
+make -C payload host        # versione Linux usata dai test (--root DIR, --port N)
 ```
 
 ## Compatibilità
@@ -46,6 +90,8 @@ server più usati e ne gestisce le particolarità.
 | | `RMD` non ricorsivo, `RNTO` tra dischi diversi → errore | eliminazione ricorsiva lato client; messaggio chiaro per lo spostamento tra dischi |
 | | solo `PASV`, `USER` → `230` senza `PASS` | supportato |
 | tutti | server senza `MLSD` | passaggio automatico a `LIST` (formati Unix e DOS) |
+
+(Con l'agente queste particolarità non servono: la tabella riguarda solo la modalità FTP.)
 
 Inoltre:
 - **Connessione instabile**: ogni connessione persa viene ripristinata e la cartella riletta.
@@ -66,9 +112,10 @@ Inoltre:
 - **ps5upload** non interferisce: usa porte proprie. Le sue cartelle di destinazione
   (homebrew, `ps5upload` su USB) sono incluse nella ricerca dei residui.
 
-> ⚠️ I test sono stati fatti con un server FTP finto che riproduce fedelmente ftpsrv e il
-> plugin di onionHEN (`tests/fake_ps5_ftp.py`), non su una console vera. Alla prima
-> connessione usa **Test compatibilità** e, in caso di problemi, copia il rapporto.
+> ⚠️ La modalità FTP è stata provata su una PS5 vera (FW 13.60, ftpsrv). L'agente è stato
+> provato con la sua versione Linux (`make host`) e un finto filesystem PS5, non ancora
+> sulla console. Alla prima connessione usa **Test compatibilità** e, in caso di problemi,
+> copia il rapporto.
 
 ## Interfaccia
 
@@ -113,14 +160,18 @@ Dati locali (configurazione, profili, cache, log):
 ## Sviluppo
 
 ```bash
-python -m unittest discover -s tests -v                    # test (finta PS5: ftpsrv, onionHEN, solo-LIST)
+python -m unittest discover -s tests -v                    # test (finta PS5: agente, ftpsrv, onionHEN, solo-LIST)
 python tests/fake_ps5_ftp.py /tmp/fakeps5 1337 onion       # finta PS5 per provare la UI senza console
 ```
 
 Struttura:
 
 ```
+payload/
+  agent.c        agente per PS5 (porta 9314), compilabile anche per Linux
 ps5space/
+  agent.py       client dell'agente, invio del payload alla porta 9021, test
+  payload/       ps5space-agent.elf già compilato
   ftpclient.py   client FTP robusto (MLSD/LIST, particolarità dei server, riconnessione, test, ricerca in rete)
   listing.py     parser MLSD / LIST (Unix e DOS, link simbolici)
   scanner.py     scansione ricorsiva parallela, alias, mount, esclusioni

@@ -24,6 +24,7 @@ from typing import Callable, Optional
 
 from . import ps5info
 from .config import BUILTIN_EXCLUDE
+from .agent import make_client
 from .ftpclient import ConnectionLost, FTPError, PS5FTP, join, normpath
 from .tree import Node, Tree, recompute
 
@@ -220,7 +221,7 @@ class Scanner:
         lock = threading.Lock()
 
         def one():
-            c = PS5FTP(self.host, self.port, timeout=self.timeout)
+            c = make_client(self.host, self.port, timeout=self.timeout)
             try:
                 c.connect(timeout=6)
                 with lock:
@@ -237,7 +238,7 @@ class Scanner:
     def _run(self) -> None:
         conns: list[PS5FTP] = []
         try:
-            first = PS5FTP(self.host, self.port, timeout=self.timeout)
+            first = make_client(self.host, self.port, timeout=self.timeout)
             try:
                 first.connect()
             except FTPError as e:
@@ -245,6 +246,21 @@ class Scanner:
                 self.state = "failed"
                 return
             conns.append(first)
+            if getattr(first, "is_agent", False):
+                self.connections = 1
+                self.listing_mode = "agente"
+                self.phase = "scansione (agente sulla PS5)"
+                try:
+                    root = self._agent_scan(first)
+                except FTPError as e:
+                    self.fatal = f"Scansione tramite agente non riuscita: {e}"
+                    self.state = "failed"
+                    return
+                if self._stop.is_set():
+                    self.state = "cancelled"
+                    return
+                self._finish(first, root, False, conns)
+                return
             # prima lettura con una sola connessione: capisce MLSD/LIST
             try:
                 root_entries = first.list_dir(self.root_path)
@@ -289,35 +305,7 @@ class Scanner:
                 self.fatal = ("Connessione con la PS5 persa durante la scansione "
                               f"({lost} cartelle non lette).")
 
-            recompute(root)
-            tree = Tree(root)
-            self.listing_mode = first.list_mode_used or self.listing_mode
-            # informazioni extra: nomi giochi, ShadowMount, spazio dischi
-            self.phase = "giochi e dischi"
-            extra = {}
-            try:
-                if partial:
-                    raise FTPError("scansione incompleta")
-                if first._ftp is None:
-                    first.connect()
-                extra = ps5info.collect(first, tree, ps5info.storage_roots(tree))
-            except Exception:  # noqa: BLE001 — informazioni facoltative
-                extra = {}
-            self.finished_at = time.time()
-            tree.scanned_at = self.finished_at
-            tree.meta = {
-                "host": self.host, "port": self.port,
-                "listing_mode": self.listing_mode,
-                "workers": len(conns),
-                "features": sorted(first.features),
-                "duration": round(self.finished_at - (self.started_at or self.finished_at), 1),
-                "errors": self.error_count,
-                "aliases": self.aliases,
-                "partial": partial,
-                **extra,
-            }
-            self.tree = tree
-            self.state = "failed" if partial else "done"
+            self._finish(first, root, partial, conns)
         except Exception as e:  # noqa: BLE001 — la scansione non deve mai far crashare l'app
             self.fatal = f"Errore inatteso durante la scansione: {e!r}"
             self.state = "failed"
@@ -328,6 +316,153 @@ class Scanner:
                 self.finished_at = time.time()
             if self.state in ("done", "failed") and self.on_finish and self.tree is not None:
                 self.on_finish(self.tree)
+
+
+    # ------------------------------------------------------------- agente
+    def _agent_scan(self, conn) -> Node:
+        """Scansione completa fatta dalla PS5 in un'unica richiesta."""
+        name = "/" if self.root_path == "/" else self.root_path.rsplit("/", 1)[1]
+        root = Node(name, True)
+        dirs: dict[str, Node] = {self.root_path: root}
+        # all'agente solo le esclusioni semplici; quelle con * ? [ le applichiamo qui
+        simple = [p for p in self.is_excluded.plain] if hasattr(self.is_excluded, "plain") else []
+        n = 0
+        for r in conn.scan(self.root_path, simple):
+            if self._stop.is_set():
+                conn.close()        # interrompe lo stream
+                break
+            kind = r[0]
+            if kind == "n":
+                continue
+            path = r[2] if kind in "dlsax" else r[3]
+            if kind == "x":     # cartella (già elencata con "d") non leggibile
+                node = dirs.get(path)
+                if node is not None:
+                    node.err = f"non leggibile (errore {r[1]})"
+                    self._add_error(path, node.err)
+                continue
+            if path == self.root_path:
+                continue
+            parent_path, _, nm = path.rpartition("/")
+            parent = dirs.get(parent_path or "/")
+            if parent is None:
+                continue        # dentro una cartella saltata (mount, esclusa…)
+            n += 1
+            if kind == "f":
+                node = Node(nm, False, int(r[1]), int(r[2]) or None)
+                with self._lock:
+                    self.files += 1
+                    self.bytes += node.size
+            else:
+                is_dir = kind in "dsa"
+                node = Node(nm, is_dir, 0, int(r[1]) or None)
+                if kind == "l":
+                    node.is_link = True
+                    node.alias_of = resolve_link(parent_path or "/", r[3] if len(r) > 3 else "") or "?"
+                elif kind == "s":
+                    node.excluded = True
+                elif kind == "a":
+                    node.alias_of = r[3]
+                elif path in self.aliases:
+                    node.alias_of = self.aliases[path]
+                elif MIRROR_RE.match(path):
+                    node.alias_of = "(mount)"
+                elif self.is_excluded(path):
+                    node.excluded = True
+                else:
+                    dirs[path] = node
+                    with self._lock:
+                        self.dirs += 1
+                        if n % 200 == 0:
+                            self.current = path
+            parent.children[nm] = node  # type: ignore[index]
+        self._detect_aliases_tree(root)
+        return root
+
+    @staticmethod
+    def _node_sig(node: Node) -> tuple:
+        return tuple(sorted((k, c.is_dir, 0 if c.is_dir else c.size)
+                            for k, c in (node.children or {}).items()))
+
+    def _detect_aliases_tree(self, root: Node) -> None:
+        """Come _detect_aliases ma sui dati già letti (nessuna richiesta in più)."""
+        def get(path: str) -> Optional[Node]:
+            node = root
+            for part in [x for x in path.split("/") if x]:
+                if not node.children or part not in node.children:
+                    return None
+                node = node.children[part]
+            return node
+
+        def mark(path: str, target: str) -> None:
+            node = get(path)
+            if node is not None and not node.alias_of:
+                node.alias_of = target
+                node.children = {}
+                self.aliases[path] = target
+
+        cands = dict(BUILTIN_ALIASES)
+        cands.update(self.alias_candidates)
+        for alias, target in cands.items():
+            a, b = get(alias), get(target)
+            if a is None or b is None or a.alias_of or not a.is_dir or not b.is_dir:
+                continue
+            if a.children and self._node_sig(a) == self._node_sig(b):
+                mark(alias, target)
+        if self.root_path != "/":
+            return
+        groups: dict = {}
+        for nm, c in (root.children or {}).items():
+            if c.is_dir and not c.alias_of and not c.excluded and len(c.children or {}) >= 2:
+                groups.setdefault(self._node_sig(c), []).append("/" + nm)
+        for paths in groups.values():
+            if len(paths) < 2:
+                continue
+            first = get(paths[0])
+            subs = [k for k, c in (first.children or {}).items() if c.is_dir][:8]  # type: ignore[union-attr]
+
+            def deep(p: str) -> list:
+                n = get(p)
+                return [self._node_sig(n.children[k]) if n and k in (n.children or {}) else None
+                        for k in subs]
+            ref = deep(paths[0])
+            same = [p for p in paths if deep(p) == ref]
+            if len(same) < 2:
+                continue
+            same.sort(key=lambda x: (bool(re.match(r"/(original|orig|old|backup)_", x)), len(x), x))
+            for other in same[1:]:
+                mark(other, same[0])
+
+    def _finish(self, first, root: Node, partial: bool, conns: list) -> None:
+        recompute(root)
+        tree = Tree(root)
+        self.listing_mode = first.list_mode_used or self.listing_mode
+        # informazioni extra: nomi giochi, ShadowMount, spazio dischi
+        self.phase = "giochi e dischi"
+        extra = {}
+        try:
+            if partial:
+                raise FTPError("scansione incompleta")
+            if first._ftp is None:
+                first.connect()
+            extra = ps5info.collect(first, tree, ps5info.storage_roots(tree))
+        except Exception:  # noqa: BLE001 — informazioni facoltative
+            extra = {}
+        self.finished_at = time.time()
+        tree.scanned_at = self.finished_at
+        tree.meta = {
+            "host": self.host, "port": self.port,
+            "listing_mode": self.listing_mode,
+            "workers": len(conns),
+            "features": sorted(first.features),
+            "duration": round(self.finished_at - (self.started_at or self.finished_at), 1),
+            "errors": self.error_count,
+            "aliases": self.aliases,
+            "partial": partial,
+            **extra,
+        }
+        self.tree = tree
+        self.state = "failed" if partial else "done"
 
     def _worker(self, conn: PS5FTP) -> None:
         try:

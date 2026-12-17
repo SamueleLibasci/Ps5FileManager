@@ -95,16 +95,25 @@ def collect(conn: PS5FTP, tree: Tree, storages: list[str], max_games: int = 400)
                 meta["games"][tid.upper()] = name
         except FTPError:
             continue
-    # Nomi mancanti (tipicamente giochi PS4): database delle app della console
-    missing = [t for t in ids if t.upper() not in meta["games"]]
+    # Nomi mancanti (tipicamente giochi PS4, anche su memoria estesa/USB):
+    # database delle app della console
+    ext_ids: list[str] = []
+    mnt = tree.get("/mnt")
+    if mnt is not None and mnt.is_dir:
+        for disk in list(mnt.children):  # type: ignore[union-attr]
+            node = tree.get(f"/mnt/{disk}/user/app")
+            if node is not None and node.is_dir:
+                ext_ids += [n for n in node.children if GAME_ID_RE.match(n)]  # type: ignore[union-attr]
+    missing = sorted({t.upper() for t in ids + ext_ids + list(meta_ids) if GAME_ID_RE.match(t)}
+                     - set(meta["games"]))
     if missing:
         try:
             db = names_from_appdb(conn, tree)
         except Exception:  # noqa: BLE001 — facoltativo
             db = {}
         for t in missing:
-            if db.get(t.upper()):
-                meta["games"][t.upper()] = db[t.upper()]
+            if db.get(t):
+                meta["games"][t] = db[t]
     # ShadowMount
     for tid in ids:
         node = tree.get(f"/user/app/{tid}")

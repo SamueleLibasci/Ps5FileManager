@@ -427,7 +427,7 @@ def build_sample_ps5(root: str) -> None:
     mk("/user/data/Musica con spazi/brano à è.mp3", 7 * MB)
     mk("/user/home/10000000/savedata/save.bin", 5 * MB)
     mk("/mnt/usb0/homebrew/CUSA00001_backup.pkg", 12 * GB)
-    mk("/mnt/usb0/film/film.mkv", 4 * GB)
+    mk("/mnt/usb0/film/film.mkv", 40 * 1024 * 1024)
     mk("/mnt/sandbox/PPSA38500_000/app0/eboot.bin", 96 * GB)  # mount temporaneo: escluso
     mk("/mnt/ext1/user/app/CUSA00001/app.pkg", 15 * GB)
     # /data è un link a /user/data (come su PS5)

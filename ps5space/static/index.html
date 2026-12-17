@@ -32,10 +32,12 @@
   <div class="card wide">
     <h1>Collega la tua PS5</h1>
     <ol class="steps">
-      <li>Sulla PS5 avvia il <b>jailbreak</b> (Relapse) e <b>onionHEN</b>.</li>
-      <li>Attiva il server FTP: onionHEN → <b>Toolbox → Plugins → FTP Server</b> (porta <b>1337</b>).<br>
-        <span class="muted">Usi un altro payload FTP? ftpsrv usa la porta 2121, etaHEN la 1337.</span></li>
+      <li>Sulla PS5 avvia il <b>jailbreak</b> (Relapse) e <b>onionHEN</b> (o etaHEN).</li>
       <li>PC e PS5 devono essere sulla <b>stessa rete</b> (stesso Wi-Fi/router).</li>
+      <li>Premi <b>Collega</b>: l'app invia da sola alla PS5 il suo piccolo <b>agente</b>
+        (come fa ps5upload, tramite la porta 9021). Non serve nessun server FTP.<br>
+        <span class="muted">Se preferisci l'FTP (onionHEN → Toolbox → Plugins → FTP Server, o ftpsrv)
+        funziona lo stesso, ma è più lento e non mostra lo spazio libero.</span></li>
     </ol>
     <div class="big-actions">
       <button id="discoverBtn" class="btn primary big">🔍 Cerca la PS5 in rete</button>
@@ -44,13 +46,13 @@
     <div id="discoverResult"></div>
     <form id="connForm" class="connform" autocomplete="off">
       <label>IP della PS5<input id="host" placeholder="es. 192.168.1.50" required inputmode="decimal"></label>
-      <label>Porta<input id="port" type="number" min="1" max="65535" value="1337"></label>
+      <label>Porta FTP <span class="muted">(facoltativa)</span><input id="port" type="number" min="1" max="65535" placeholder="auto"></label>
       <label>Nome (facoltativo)<input id="pname" placeholder="es. PS5 salotto"></label>
       <button type="submit" class="btn primary">Collega</button>
       <button type="button" id="testBtn" class="btn ghost">Test compatibilità</button>
     </form>
     <p class="muted small">L'IP lo trovi sulla PS5 in <b>Impostazioni → Rete → Stato della connessione</b>.
-      Se la porta è sbagliata l'app prova da sola quelle più comuni.</p>
+      La porta serve solo se usi un server FTP: lasciala vuota e l'app sceglie da sola.</p>
     <div id="savedProfiles"></div>
   </div>
 </section>

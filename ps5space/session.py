@@ -11,6 +11,7 @@ from typing import Optional
 from . import ps5info
 from . import residues as residues_mod
 from .config import DEFAULTS, Config, cache_path
+from .agent import make_client
 from .ftpclient import FTPError, PS5FTP, join, normpath
 from .ops import OpsManager, protection
 from .scanner import Scanner, scan_subtree_live
@@ -114,8 +115,8 @@ class Session:
         """Rilegge dal vivo solo un percorso (e il suo contenuto)."""
         path = normpath(path)
         try:
-            conn = PS5FTP(self.profile["host"], self.profile["port"],
-                          timeout=float(self.cfg["timeout"])).connect()
+            conn = make_client(self.profile["host"], self.profile["port"],
+                               timeout=float(self.cfg["timeout"])).connect()
         except FTPError as e:
             return {"ok": False, "error": str(e)}
         try:

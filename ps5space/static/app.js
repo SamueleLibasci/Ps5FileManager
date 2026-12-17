@@ -158,7 +158,8 @@ function renderState() {
   const sc = sess.scan;
   const running = sc && sc.state === "running";
   const failed = sc && sc.state === "failed";
-  $("connName").textContent = `${sess.profile.name} · ${sess.profile.host}:${sess.profile.port}`;
+  $("connName").textContent = `${sess.profile.name} · ${sess.profile.host}` +
+    (sess.profile.port === 9314 ? " · agente" : `:${sess.profile.port} (FTP)`);
   $("connDot").className = "dot " + (running ? "busy" : failed ? "off" : sc && sc.state === "done" ? "on" : "");
   $("connDot").title = running ? "Scansione in corso" : failed ? "PS5 non raggiungibile" : "Collegata";
 
@@ -180,7 +181,9 @@ function renderState() {
     banner.className = "banner";
     banner.innerHTML = `<b>Non riesco a leggere la PS5:</b> ${esc(sc.fatal || "")}
       ${sess.meta && sess.meta.partial ? "<br>Vedi i dati letti fino all'interruzione (le cartelle non lette sono segnate)." : sess.scanned_at ? "<br>Vedi i dati dell'ultima scansione riuscita." : ""}
-      <br><span class="muted">Controlla che la PS5 sia accesa, con il jailbreak attivo e il server FTP avviato (onionHEN → Toolbox → Plugins → FTP Server).</span>
+      <br><span class="muted">${sess.profile.port === 9314
+        ? "Controlla che la PS5 sia accesa e con il jailbreak attivo (Relapse + onionHEN): l'app reinvia da sola l'agente tramite la porta 9021. In alternativa invialo tu con ps5upload (ps5space/payload/ps5space-agent.elf)."
+        : "Controlla che la PS5 sia accesa, con il jailbreak attivo e il server FTP avviato (onionHEN → Toolbox → Plugins → FTP Server)."}</span>
       <button class="btn primary" id="bRetry">Riprova</button><button class="btn ghost" id="bTest">Test compatibilità</button>`;
     $("bRetry").onclick = () => $("rescanBtn").click();
     $("bTest").onclick = () => runTest(sess.profile.host, sess.profile.port);
@@ -226,7 +229,7 @@ function renderProfiles() {
 
 // ------------------------------------------------------------------ collegamento
 async function doConnect(host, port, name) {
-  modal("Collegamento…", `<p>Contatto la PS5 su <b>${esc(host)}:${esc(port)}</b>…</p><div class="progress"><div style="width:100%;opacity:.4"></div></div>`, []);
+  modal("Collegamento…", `<p>Contatto la PS5 (<b>${esc(host)}</b>): cerco l'agente e, se serve, lo invio alla console…</p><div class="progress"><div style="width:100%;opacity:.4"></div></div>`, []);
   $("modal").dataset.locked = "1";
   try {
     const s = await POST("/api/connect", { host, port: +port, name });
@@ -246,25 +249,25 @@ async function doConnect(host, port, name) {
 }
 $("connForm").addEventListener("submit", (e) => {
   e.preventDefault();
-  doConnect($("host").value.trim(), $("port").value || 1337, $("pname").value.trim());
+  doConnect($("host").value.trim(), $("port").value || 0, $("pname").value.trim());
 });
 $("changeConnBtn").onclick = () => { st.forceWelcome = true; renderState(); };
 $("discoverBtn").onclick = async () => {
   const box = $("discoverResult");
   $("discoverBtn").disabled = true;
-  box.innerHTML = `<p class="muted">Cerco server FTP sulle porte 1337 e 2121 nella tua rete (qualche secondo)…</p>`;
+  box.innerHTML = `<p class="muted">Cerco la PS5 nella tua rete (agente, caricatore payload o server FTP): qualche secondo…</p>`;
   try {
     const r = await POST("/api/discover");
     if (!r.found.length) {
-      box.innerHTML = `<div class="alert warn">Nessuna PS5 trovata. Controlla che il server FTP sia attivo
-        (onionHEN → Toolbox → Plugins → FTP Server) e che PC e PS5 siano sulla stessa rete, poi riprova o scrivi l'IP.</div>`;
+      box.innerHTML = `<div class="alert warn">Nessuna PS5 trovata. Controlla che il jailbreak sia attivo
+        (Relapse + onionHEN) e che PC e PS5 siano sulla stessa rete, poi riprova o scrivi l'IP.</div>`;
     } else {
       box.innerHTML = `<p>Trovati (clicca per collegarti):</p><div class="found">` + r.found.map((f, i) =>
         `<button class="btn ${f.likely_ps5 ? "primary" : "ghost"}" data-f="${i}">🎮 ${esc(f.host)}:${f.port}<span class="sub">${esc(f.banner)}</span></button>`).join("") + `</div>`;
       box.querySelectorAll("[data-f]").forEach((b) => (b.onclick = () => {
         const f = r.found[+b.dataset.f];
-        $("host").value = f.host; $("port").value = f.port;
-        doConnect(f.host, f.port, $("pname").value.trim());
+        $("host").value = f.host; $("port").value = f.kind === "ftp" ? f.port : "";
+        doConnect(f.host, f.kind === "ftp" ? f.port : 0, $("pname").value.trim());
       }));
     }
   } catch (e) { box.innerHTML = `<div class="alert danger">${esc(e.message)}</div>`; }
@@ -273,7 +276,7 @@ $("discoverBtn").onclick = async () => {
 $("testBtn").onclick = () => {
   const host = $("host").value.trim();
   if (!host) return toast("Scrivi prima l'IP della PS5", true);
-  runTest(host, +$("port").value || 1337);
+  runTest(host, +$("port").value || 0);
 };
 async function runTest(host, port) {
   modal("Test compatibilità", `<p>Provo a collegarmi a <b>${esc(host)}:${esc(port)}</b> e a leggere le cartelle principali…</p><div class="progress"><div style="width:100%;opacity:.4"></div></div>`, []);
@@ -341,7 +344,7 @@ function renderOverview() {
       bar = `<div class="usage" title="Blu: file trovati nella scansione · Grigio: sistema/altro"><div class="u-scan" style="width:${scanPct}%"></div><div class="u-other" style="width:${otherPct}%"></div></div>`;
       line = `<b>${fmtSize(free)}</b> liberi su ${fmtSize(total)}`;
     } else {
-      line = `<span class="muted">Spazio libero non fornito da questo server FTP</span>`;
+      line = `<span class="muted">Spazio libero non disponibile via FTP: collegati con l'agente per vederlo</span>`;
     }
     html += `<div class="card disk"><h3>💽 ${esc(d.label)}</h3><div class="big">${fmtSize(d.size)}</div>
       <span class="muted">occupati dai file · ${fmtNum(d.files)} file</span>${bar}<div>${line}</div>
@@ -893,6 +896,8 @@ $("settingsBtn").onclick = () => {
   const s = st.state.settings;
   const prof = st.state.active;
   modal("Impostazioni", `
+    <label class="fld"><input type="checkbox" id="setAgent" ${s.auto_agent ? "checked" : ""}>
+      Invia automaticamente l'agente alla PS5 (porta 9021) quando mi collego</label>
     <label class="fld">Connessioni FTP in parallelo per la scansione (1–16; se la PS5 dà errori prova 2)</label><input id="setWorkers" type="number" min="1" max="16" value="${s.scan_workers}">
     <label class="fld">Tempo massimo di attesa della PS5 (secondi)</label><input id="setTimeout" type="number" min="3" max="60" value="${s.timeout}">
     <label class="fld">Cartelle da NON scansionare, una per riga (oltre a /dev, /proc, /mnt/sandbox, /mnt/shadowmnt)</label><textarea id="setExclude">${esc((s.exclude || []).join("\n"))}</textarea>
@@ -904,6 +909,7 @@ $("settingsBtn").onclick = () => {
       try {
         st.state = await POST("/api/settings", {
           scan_workers: +$("setWorkers").value, timeout: +$("setTimeout").value,
+          auto_agent: $("setAgent").checked,
           exclude: $("setExclude").value.split("\n"), residue_roots: $("setRoots").value.split("\n"),
         });
         toast("Salvato: vale dalla prossima scansione");

@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import __version__
 from .config import APP_NAME, Config, cache_path
+from . import agent as agentmod
 from .ftpclient import discover, find_port, probe, test_connection
 from .session import Session
 
@@ -34,6 +35,7 @@ class App:
         self.session: Optional[Session] = None
         self.lock = threading.Lock()
         self.auto_scan = auto_scan
+        agentmod.AUTO_SEND = bool(cfg["auto_agent"])
         last = cfg.get_profile(cfg["last_profile"])
         if last:
             # All'apertura: mostra subito la cache e avvia la riscansione in background.
@@ -44,11 +46,25 @@ class App:
         di aprire la sessione. Se non risponde ma ci sono dati salvati, li mostra."""
         note = None
         reachable = True
-        if probe(host, port, 4.0) is None:
+        port = int(port or 0)
+        ag = None
+        if self.cfg["auto_agent"] or agentmod.is_agent_port(port):
+            ag = agentmod.ensure_agent(host, send=bool(self.cfg["auto_agent"]))
+        if ag and ag["version"]:
+            port = agentmod.AGENT_PORT
+            note = (f"Agente PS5 Space Explorer {ag['version']} "
+                    f"{'inviato alla PS5 e ' if ag['sent'] else ''}attivo: niente server FTP necessario.")
+        else:
+            if agentmod.is_agent_port(port) or not port:
+                port = int(self.cfg["default_port"])
+            if ag and ag.get("error"):
+                note = ag["error"] + " Provo con il server FTP."
+        if not agentmod.is_agent_port(port) and probe(host, port, 4.0) is None:
             alt = find_port(host, None, 3.0)
             if alt:
-                note = (f"Sulla porta {port} non risponde nessun server FTP, ma sulla porta "
-                        f"{alt} sì: uso la porta {alt}.")
+                note = ((note + " ") if note else "") + (
+                    f"Sulla porta {port} non risponde nessun server FTP, ma sulla porta "
+                    f"{alt} sì: uso la porta {alt}.")
                 port = alt
             else:
                 reachable = False
@@ -57,11 +73,12 @@ class App:
             if not reachable:
                 if not os.path.exists(cache_path(host, port)):
                     raise ValueError(
-                        f"La PS5 ({host}) non risponde su nessuna porta FTP comune "
-                        f"(1337, 2121, 21). Controlla che: 1) il jailbreak sia attivo e il "
-                        f"plugin/payload FTP avviato (onionHEN: Toolbox → Plugins → FTP Server); "
-                        f"2) l'IP sia giusto (PS5: Impostazioni → Rete → Stato connessione); "
-                        f"3) PC e PS5 siano sulla stessa rete.")
+                        f"La PS5 ({host}) non risponde: né l'agente (porta 9314), né il "
+                        f"caricatore di payload (porta 9021), né un server FTP (1337, 2121, 21). "
+                        f"Controlla che: 1) il jailbreak sia attivo (Relapse + onionHEN/etaHEN: "
+                        f"il caricatore sulla porta 9021 parte con loro); 2) l'IP sia giusto "
+                        f"(PS5: Impostazioni → Rete → Stato connessione); 3) PC e PS5 siano "
+                        f"sulla stessa rete.")
                 note = "La PS5 non risponde: mostro gli ultimi dati salvati (senza scansione)."
             prof = self.cfg.upsert_profile(name or (prev or {}).get("name", ""), host, port)
             if self.session:
@@ -79,7 +96,7 @@ class App:
             "session": s.status() if s else None,
             "settings": {k: self.cfg[k] for k in
                          ("scan_workers", "timeout", "exclude", "residue_roots", "aliases",
-                          "default_port")},
+                          "default_port", "auto_agent")},
         }
 
 
@@ -197,10 +214,21 @@ def make_handler(app: App, port_ref: dict):
                     host = str(b.get("host", "")).strip()
                     if not host:
                         return self._err("Inserisci l'indirizzo IP della PS5")
-                    port = int(b.get("port") or app.cfg["default_port"])
-                    return self._json(test_connection(host, port))
+                    port = int(b.get("port") or 0)
+                    if agentmod.probe_agent(host) or agentmod.is_agent_port(port):
+                        return self._json(agentmod.test_agent(host))
+                    res = test_connection(host, port or int(app.cfg["default_port"]))
+                    if agentmod.port_open(host, agentmod.ELFLDR_PORT):
+                        res["checks"].insert(0, {"name": "Caricatore payload (9021)", "ok": True,
+                                                 "detail": "attivo: premendo Collega l'app invia "
+                                                           "da sola l'agente, senza bisogno dell'FTP"})
+                        res["report"] = ("[OK] Caricatore payload (9021): attivo\n" + res.get("report", ""))
+                        if not res["ok"]:
+                            res["ok"] = True
+                            res["error"] = None
+                    return self._json(res)
                 if url.path == "/api/discover":
-                    return self._json({"found": discover()})
+                    return self._json({"found": agentmod.discover_all()})
                 if url.path == "/api/profile/delete":
                     app.cfg.delete_profile(str(b.get("name", "")))
                     return self._json(app.state())
@@ -208,6 +236,9 @@ def make_handler(app: App, port_ref: dict):
                     for k in ("scan_workers", "timeout"):
                         if k in b:
                             app.cfg[k] = max(1, min(int(b[k]), 60 if k == "timeout" else 16))
+                    if "auto_agent" in b:
+                        app.cfg["auto_agent"] = bool(b["auto_agent"])
+                        agentmod.AUTO_SEND = app.cfg["auto_agent"]
                     for k in ("exclude", "residue_roots"):
                         if k in b and isinstance(b[k], list):
                             app.cfg[k] = [str(x).strip() for x in b[k] if str(x).strip()]

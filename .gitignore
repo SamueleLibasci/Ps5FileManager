@@ -4,3 +4,5 @@ build/
 dist/
 *.spec
 .venv/
+payload/agent-host
+payload/ps5space-agent.elf

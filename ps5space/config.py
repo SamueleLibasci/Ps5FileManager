@@ -16,6 +16,7 @@ BUILTIN_EXCLUDE = ["/dev", "/proc", "/mnt/sandbox", "/mnt/proc", "/mnt/shadowmnt
 
 DEFAULTS: dict[str, Any] = {
     "profiles": [],              # [{"name", "host", "port"}]
+    "auto_agent": True,          # invia da solo l'agente alla PS5 (porta 9021)
     "default_port": 1337,        # plugin FTP di onionHEN (ftpsrv standalone: 2121)
     "last_profile": None,        # nome del profilo attivo
     "scan_workers": 4,           # connessioni FTP parallele (ftpsrv: un thread per client)
