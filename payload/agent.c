@@ -56,7 +56,7 @@
 #  include <ps5/payload.h>
 #endif
 
-#define AGENT_VERSION "1.1.2"
+#define AGENT_VERSION "1.1.3"
 /* nome del processo, quello che mostrano PS5Upload e i gestori di payload
    (al massimo 19 caratteri). È il nome del file: PS5Upload riconosce così che
    il payload è "in esecuzione". Prima: "ps5space-agent" (fino alla 1.0.4),
@@ -1654,8 +1654,11 @@ void *__dlsym(void *, const char *);
 
 char *__dlerror(void);
 
+typedef int (*tile_all_fn)(void *);
+
 static void
-tile_load(int (**init)(void), int (**inst)(const char*, const char*, void*), int pass) {
+tile_load(int (**init)(void), int (**inst)(const char*, const char*, void*),
+          tile_all_fn *all, int pass) {
   /* stesse librerie del campione install_app dell'SDK */
   static const char *deps[] = {"libSceIpmi.sprx", "libSceUserService.sprx",
                                "libSceSystemService.sprx", NULL};
@@ -1672,7 +1675,8 @@ tile_load(int (**init)(void), int (**inst)(const char*, const char*, void*), int
   if(!*init) bootlog("icona[%d]: sceAppInstUtilInitialize assente: %s", pass, __dlerror());
   *inst = (int (*)(const char*, const char*, void*))__dlsym(lib, "sceAppInstUtilAppInstallTitleDir");
   if(!*inst) bootlog("icona[%d]: AppInstallTitleDir assente: %s", pass, __dlerror());
-  if(*init && *inst) return;
+  *all = (tile_all_fn)__dlsym(lib, "sceAppInstUtilAppInstallAll");
+  if(*init && (*inst || *all)) return;
   /* come BFpilot: simbolo cercato per NID nella libreria già caricata
      (sul 13.60 __dlsym non trova AppInstallTitleDir per nome) */
   uint32_t h = 0;
@@ -1682,8 +1686,9 @@ tile_load(int (**init)(void), int (**inst)(const char*, const char*, void*), int
   }
   if(!*init) *init = (int (*)(void))kernel_dynlib_resolve(-1, h, "540lotO7oHE");
   if(!*inst) *inst = (int (*)(const char*, const char*, void*))kernel_dynlib_resolve(-1, h, "Wudg3Xe3heE");
-  bootlog("icona[%d]: per NID init %s, install %s", pass, *init ? "ok" : "assente",
-          *inst ? "ok" : "assente");
+  if(!*all) *all = (tile_all_fn)kernel_dynlib_resolve(-1, h, "+scQA5stvjs");
+  bootlog("icona[%d]: per NID init %s, install %s, install_all %s", pass,
+          *init ? "ok" : "assente", *inst ? "ok" : "assente", *all ? "ok" : "assente");
 }
 
 /* 1 se l'icona è stata registrata */
@@ -1700,21 +1705,29 @@ install_tile(void) {
   snprintf(p, sizeof p, "%s/user/app/" TILE_TITLE_ID "/sce_sys/param.json", g_root);
   int (*init)(void) = NULL;
   int (*inst)(const char*, const char*, void*) = NULL;
+  tile_all_fn all = NULL;
   /* 1° tentativo con l'identità di lettura (ftpsrv); 2° con quella con cui il
      caricatore ha avviato il payload, come quando le librerie sono linkate */
   int swapped = 0;                      /* identità originale da ripristinare */
-  for(int pass = 0; pass < 2 && (!init || !inst); pass++) {
+  for(int pass = 0; pass < 2 && (!init || (!inst && !all)); pass++) {
     if(pass == 1) {
       if(!g_orig_authid || g_orig_authid == AGENT_AUTHID) break;
       kernel_set_ucred_authid(getpid(), g_orig_authid);
       swapped = 1;
     }
-    tile_load(&init, &inst, pass);
+    tile_load(&init, &inst, &all, pass);
   }
   rc = -1;
-  if(init && inst && !(rc = init())) rc = inst(TILE_TITLE_ID, "/user/app/", NULL);
+  /* come BFpilot: AppInstallTitleDir, e se manca o rifiuta AppInstallAll */
+  if(init && (inst || all) && !(rc = init())) {
+    if(inst) {
+      rc = inst(TILE_TITLE_ID, "/user/app/", NULL);
+      if(rc) bootlog("icona: AppInstallTitleDir 0x%08x, provo AppInstallAll", (unsigned)rc);
+    }
+    if((!inst || rc) && all) rc = all(NULL);
+  }
   if(swapped) kernel_set_ucred_authid(getpid(), AGENT_AUTHID);
-  if(!init || !inst) {
+  if(!init || (!inst && !all)) {
     notify("PS5 Space Explorer: icona non creata, libreria di installazione non disponibile. "
            "Mandami le righe \"icona:\" di /user/data/ps5space-agent.log");
     unlink(p);                            /* ritenta al prossimo avvio */
