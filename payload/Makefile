@@ -10,14 +10,14 @@ ICON := ps5space-icona.elf
 all: $(ELF) $(ICON)
 
 # stesse opzioni e librerie di ftpsrv-ps5.elf, nessuno strip
-$(ELF): agent.c webui.h
+$(ELF): agent.c webui.h tile.h icon.h
 ifndef PS5_PAYLOAD_SDK
 	$(error PS5_PAYLOAD_SDK non definito: scarica https://github.com/ps5-payload-dev/sdk)
 endif
 	$(PS5_PAYLOAD_SDK)/bin/prospero-clang -Wall -Werror -O2 -o $@ $<
 
 # icona in Contenuti multimediali: stesse librerie del campione install_app dell'SDK
-$(ICON): icona.c icon.h
+$(ICON): icona.c icon.h tile.h
 ifndef PS5_PAYLOAD_SDK
 	$(error PS5_PAYLOAD_SDK non definito: scarica https://github.com/ps5-payload-dev/sdk)
 endif
@@ -26,10 +26,10 @@ endif
 
 host: agent-host icona-host
 
-agent-host: agent.c webui.h
+agent-host: agent.c webui.h tile.h icon.h
 	cc -Wall -Werror -Wno-format-truncation -O2 -pthread -o $@ $<
 
-icona-host: icona.c icon.h
+icona-host: icona.c icon.h tile.h
 	cc -Wall -Werror -Wno-format-truncation -O2 -DICON_HOST -o $@ $<
 
 # interfaccia web e icona incluse negli ELF (rigenerate quando cambiano i file)

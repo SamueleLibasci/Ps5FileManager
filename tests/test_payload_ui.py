@@ -186,10 +186,13 @@ class IconTest(unittest.TestCase):
             shutil.rmtree(root, ignore_errors=True)
 
     def test_agent_does_not_load_install_libraries(self):
-        # dalla 1.0.4 alla 1.0.5 l'agente caricava libSceAppInstUtil e sul 13.60
-        # non partiva più: l'icona resta nel payload separato
+        # la 1.0.4/1.0.5 linkavano libSceAppInstUtil e sul 13.60 non partivano:
+        # l'agente la carica solo a runtime (dlopen), dopo aver aperto le porte
         with open(os.path.join(PAYLOAD, "agent.c"), encoding="utf-8") as f:
-            self.assertNotIn("sceAppInstUtil", f.read())
+            src = f.read()
+        self.assertIn('__dlopen("libSceAppInstUtil.sprx"', src)
+        main = src.split("\nmain(")[1]
+        self.assertLess(main.index("announce(web >= 0)"), main.index("install_tile()"))
         with open(os.path.join(PAYLOAD, "Makefile"), encoding="utf-8") as f:
             rule = f.read().split("$(ELF): agent.c")[1].split("\n\n")[0]
         self.assertNotIn("-lSce", rule)

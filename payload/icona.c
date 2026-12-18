@@ -34,13 +34,14 @@
 #  include <ps5/payload.h>
 #endif
 
-#include "icon.h"
 
-#define TITLE_ID  "SPEX00001"
 #define WEB_PORT  9315
 #define PBUF      1024
 
 static char g_root[PBUF] = "";       /* solo test su PC: radice finta */
+
+#include "tile.h"
+#define TITLE_ID TILE_TITLE_ID
 
 #ifndef ICON_HOST
 typedef struct notify_request {
@@ -90,70 +91,6 @@ release_kernel_pipe(void) {
 }
 #endif
 
-static int
-write_whole(const char *path, const void *data, size_t len) {
-  char tmp[PBUF + 8];
-  snprintf(tmp, sizeof tmp, "%s.tmp", path);
-  unlink(tmp);
-  int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL, 0644);
-  if(fd < 0) return -errno;
-  size_t off = 0;
-  int rc = 0;
-  while(off < len) {
-    ssize_t n = write(fd, (const char*)data + off, len - off);
-    if(n < 0 && errno == EINTR) continue;
-    if(n <= 0) {
-      rc = n < 0 ? -errno : -EIO;
-      break;
-    }
-    off += (size_t)n;
-  }
-  if(close(fd) && !rc) rc = -errno;
-  if(!rc && rename(tmp, path)) rc = -errno;
-  if(rc) unlink(tmp);
-  return rc;
-}
-
-static int
-mkdir_ok(const char *path) {
-  if(!mkdir(path, 0755)) return 0;
-  int err = errno;
-  struct stat st;
-  if(err == EEXIST && !lstat(path, &st) && S_ISDIR(st.st_mode)) return 0;
-  return err ? -err : -ENOTDIR;
-}
-
-/* cartella dell'icona; 0 o errno negativo */
-static int
-write_files(void) {
-  char app[PBUF], dir[PBUF], sys[PBUF], param[PBUF], icon[PBUF];
-  char json[512];
-  int jl = snprintf(json, sizeof json,
-                    "{\n"
-                    "  \"applicationCategoryType\": 65536,\n"
-                    "  \"titleId\": \"" TITLE_ID "\",\n"
-                    "  \"deeplinkUri\": \"http://127.0.0.1:%d/\",\n"
-                    "  \"localizedParameters\": {\n"
-                    "    \"defaultLanguage\": \"en-US\",\n"
-                    "    \"en-US\": {\n"
-                    "      \"titleName\": \"PS5 Space Explorer\"\n"
-                    "    }\n"
-                    "  }\n"
-                    "}\n", WEB_PORT);
-  if(jl <= 0 || jl >= (int)sizeof json) return -EINVAL;
-  snprintf(app, sizeof app, "%s/user/app", g_root);
-  snprintf(dir, sizeof dir, "%s/" TITLE_ID, app);
-  snprintf(sys, sizeof sys, "%s/sce_sys", dir);
-  snprintf(param, sizeof param, "%s/param.json", sys);
-  snprintf(icon, sizeof icon, "%s/icon0.png", sys);
-  int rc = mkdir_ok(app);
-  if(!rc) rc = mkdir_ok(dir);
-  if(!rc) rc = mkdir_ok(sys);
-  if(!rc) rc = write_whole(param, json, (size_t)jl);
-  if(!rc) rc = write_whole(icon, TILE_ICON0, TILE_ICON0_LEN);
-  return rc;
-}
-
 int
 main(int argc, char *argv[]) {
   for(int i = 1; i < argc; i++) {
@@ -165,7 +102,7 @@ main(int argc, char *argv[]) {
     notify("PS5 Space Explorer: attenzione, pipe kernel non rilasciata dall'installatore dell'icona.");
 #endif
 
-  int rc = write_files();
+  int rc = tile_write_files(WEB_PORT);
   if(rc) {
     notify("PS5 Space Explorer: icona non creata, impossibile scrivere in /user/app (errore %d).", -rc);
     return 1;

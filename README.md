@@ -11,7 +11,7 @@ Ci sono **due versioni**, con la stessa interfaccia:
 | | Versione PC | Versione payload |
 |---|---|---|
 | Cosa serve | PS5 + PC con Python | solo la PS5 |
-| Come si avvia | `avvia.bat` sul PC, poi Collega | invii `ps5space-agent.elf` alla PS5 e apri l'icona in **Contenuti multimediali** (la crea una volta `ps5space-icona.elf`), oppure `http://IP_PS5:9315` da telefono o PC |
+| Come si avvia | `avvia.bat` sul PC, poi Collega | invii `ps5space-agent.elf` alla PS5 e apri l'icona in **Contenuti multimediali** (la crea l'agente al primo avvio), oppure `http://IP_PS5:9315` da telefono o PC |
 | Dove restano cache e impostazioni | sul PC | nel browser che usi (quello della PS5 o un altro) |
 | Senza agente (solo FTP) | sì | no |
 
@@ -27,9 +27,10 @@ non serve nessun server FTP.
    browser"** (se l'icona c'è già: "aprilo da Contenuti multimediali o da …").
    Se resta fermo dopo la prima notifica, ogni passaggio dell'avvio è scritto in
    `/user/data/ps5space-agent.log` (leggibile dal file browser di ps5upload o via FTP).
-4. **Solo la prima volta**: invia anche `ps5space/payload/ps5space-icona.elf`. Aggiunge
-   l'icona **PS5 Space Explorer** in **Contenuti multimediali** e poi si chiude
-   (notifica "icona aggiunta in Contenuti multimediali").
+4. **Al primo avvio** l'agente aggiunge da solo l'icona **PS5 Space Explorer** in
+   **Contenuti multimediali** (notifica "icona aggiunta in Contenuti multimediali").
+   Se non ci riesce lo dice con una notifica: in quel caso puoi provare
+   `ps5space/payload/ps5space-icona.elf`, che fa la stessa cosa da solo.
 5. Apri l'icona: la gestione si apre nel browser della console, già collegata, e la
    scansione parte da sola. In alternativa apri `http://IP:9315` dal browser del
    telefono o del PC (stessa rete).
@@ -117,8 +118,8 @@ nell'ELF e compressa, e accetta gli stessi comandi su `POST /cmd`. Rispetto all'
 - non attraversa mai un altro disco montato dentro la cartella che elimina o sposta
   (es. i mount di ShadowMount): quel contenuto resta intatto;
 - compilato con le stesse opzioni e librerie di `ftpsrv-ps5.elf`, e usa solo funzioni
-  di sistema già usate dai payload inclusi in Relapse (l'icona nel menu la crea il
-  payload separato `ps5space-icona.elf`);
+  di sistema già usate dai payload inclusi in Relapse (le librerie per l'icona nel
+  menu si caricano solo a runtime, la prima volta, dopo che le porte sono aperte);
 - rete di sicurezza propria: l'agente rifiuta di eliminare o spostare le cartelle di
   primo e secondo livello (`/user/app`, `/mnt/usb0`, …) e le aree di sistema
   (`/system*`, `/preinst*`, `/update`, `/dev`, `/proc`), anche se glielo chiedesse l'app.

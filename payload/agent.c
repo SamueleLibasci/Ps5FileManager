@@ -56,7 +56,7 @@
 #  include <ps5/payload.h>
 #endif
 
-#define AGENT_VERSION "1.0.11"
+#define AGENT_VERSION "1.1.0"
 /* nome del processo, quello che mostrano PS5Upload e i gestori di payload
    (al massimo 19 caratteri). È il nome del file: PS5Upload riconosce così che
    il payload è "in esecuzione". Prima: "ps5space-agent" (fino alla 1.0.4),
@@ -1628,17 +1628,67 @@ spawn_client(int fd, void *(*fn)(void*), int idle_secs, const char *busy_msg) {
 }
 
 /* ------------------------------------------------------- icona nel menu */
-/* L'icona in "Contenuti multimediali" la crea un payload a parte
-   (ps5space-icona.elf, payload/icona.c), da lanciare una volta sola: così
-   l'agente non carica librerie in più e parte sempre come prima. Qui si
-   guarda solo se c'è, per scrivere la notifica giusta. */
+/* L'icona in "Contenuti multimediali" la crea l'agente stesso, la prima volta
+   (e di nuovo solo se sparisce). Le librerie di installazione NON sono tra le
+   dipendenze dell'ELF (con -lSceAppInstUtil la 1.0.4/1.0.5 non partivano):
+   si caricano con dlopen del crt dell'SDK solo dopo che le porte sono aperte e
+   la notifica è partita, quindi un problema qui non ferma l'agente.
+   dlopen legge la memoria kernel: va fatto prima di rilasciare la pipe.
+   ps5space-icona.elf (icona.c) resta come alternativa. */
+#include "tile.h"
+
 static int
 tile_present(void) {
   char p[PBUF];
   struct stat st;
-  snprintf(p, sizeof p, "%s/user/app/SPEX00001/sce_sys/param.json", g_root);
+  snprintf(p, sizeof p, "%s/user/app/" TILE_TITLE_ID "/sce_sys/param.json", g_root);
   return !lstat(p, &st) && S_ISREG(st.st_mode);
 }
+
+#ifndef AGENT_HOST
+void *__dlopen(const char *, int);       /* crt dell'SDK (rtld_dlfcn.c) */
+void *__dlsym(void *, const char *);
+#define TILE_RTLD_NOW 2
+
+/* 1 se l'icona è stata registrata */
+static int
+install_tile(void) {
+  int rc = tile_write_files(g_http_port);
+  if(rc) {
+    bootlog("icona: file non scritti, errore %d", -rc);
+    notify("PS5 Space Explorer: icona non creata (errore %d)", -rc);
+    return 0;
+  }
+  bootlog("icona: file scritti, carico le librerie");
+  /* stesse librerie del campione install_app dell'SDK */
+  static const char *deps[] = {"libSceIpmi.sprx", "libSceUserService.sprx",
+                               "libSceSystemService.sprx", NULL};
+  for(int i = 0; deps[i]; i++) {
+    if(!__dlopen(deps[i], TILE_RTLD_NOW)) bootlog("icona: %s non caricata", deps[i]);
+  }
+  void *lib = __dlopen("libSceAppInstUtil.sprx", TILE_RTLD_NOW);
+  int (*init)(void) = lib ? (int (*)(void))__dlsym(lib, "sceAppInstUtilInitialize") : NULL;
+  int (*inst)(const char*, const char*, void*) = lib ?
+    (int (*)(const char*, const char*, void*))__dlsym(lib, "sceAppInstUtilAppInstallTitleDir") : NULL;
+  char p[PBUF];
+  snprintf(p, sizeof p, "%s/user/app/" TILE_TITLE_ID "/sce_sys/param.json", g_root);
+  if(!init || !inst) {
+    bootlog("icona: libreria di installazione non disponibile (%p)", lib);
+    notify("PS5 Space Explorer: icona non creata, libreria di installazione non disponibile. "
+           "Usa ps5space-icona.elf");
+    unlink(p);                            /* ritenta al prossimo avvio */
+    return 0;
+  }
+  if((rc = init()) || (rc = inst(TILE_TITLE_ID, "/user/app/", NULL))) {
+    bootlog("icona: registrazione fallita 0x%08x", (unsigned)rc);
+    notify("PS5 Space Explorer: icona non registrata (0x%08x)", (unsigned)rc);
+    unlink(p);
+    return 0;
+  }
+  bootlog("icona: registrata");
+  return 1;
+}
+#endif
 
 static int
 listen_on(int port) {
@@ -1723,12 +1773,6 @@ main(int argc, char *argv[]) {
   /* stessi privilegi usati da ftpsrv per leggere tutto il filesystem */
   kernel_set_ucred_authid(getpid(), 0x4801000000000013L);
   bootlog("authid ok");
-  /* ultimo uso della memoria kernel: da qui in poi la pipe resta staccata */
-  g_kpipe = release_kernel_pipe() == 0 || release_kernel_pipe() == 0;
-  bootlog("pipe kernel %s", g_kpipe ? "rilasciata" : "NON rilasciata");
-  if(!g_kpipe)
-    notify("PS5 Space Explorer: attenzione, pipe kernel non rilasciata. "
-           "Riavvia la PS5 prima di inviare di nuovo l'agente.");
 #else
   g_kpipe = 1;
 #endif
@@ -1785,6 +1829,17 @@ main(int argc, char *argv[]) {
   g_web_fd = web;
   bootlog("porta %d ok, web %d %s", g_port, g_http_port, web >= 0 ? "ok" : "NON disponibile");
   announce(web >= 0);
+#ifndef AGENT_HOST
+  /* prima volta: icona in Contenuti multimediali (vedi install_tile) */
+  if(web >= 0 && !tile_present() && install_tile())
+    notify("PS5 Space Explorer: icona aggiunta in Contenuti multimediali");
+  /* ultimo uso della memoria kernel: da qui in poi la pipe resta staccata */
+  g_kpipe = release_kernel_pipe() == 0 || release_kernel_pipe() == 0;
+  bootlog("pipe kernel %s", g_kpipe ? "rilasciata" : "NON rilasciata");
+  if(!g_kpipe)
+    notify("PS5 Space Explorer: attenzione, pipe kernel non rilasciata. "
+           "Riavvia la PS5 prima di inviare di nuovo l'agente.");
+#endif
   {
     DIR *d = opendir("/");
     int e0 = d ? 0 : errno;
