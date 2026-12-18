@@ -10,6 +10,9 @@ Differenze rispetto alla versione per PC (fatte qui, i file restano uguali):
   * index.html: token "payload" (nessun server Python) e versione dell'app;
   * index.html: carica local.js prima di app.js (la logica che sul PC fa
     Python, qui gira nel browser e parla con l'agente).
+
+Nello stesso file va anche payload/icon0.png, l'icona che l'agente installa nel
+menu "Contenuti multimediali" della PS5 (vedi make_icon.py).
 """
 
 from __future__ import annotations
@@ -85,6 +88,17 @@ def render() -> str:
     out += table
     out.append("};")
     out.append(f"#define WEBUI_COUNT {len(FILES)}")
+    out.append("")
+    # icona del menu "Contenuti multimediali" (payload/icon0.png, non compressa)
+    with open(os.path.join(HERE, "icon0.png"), "rb") as f:
+        icon = f.read()
+    out.append(f"/* icon0.png: {len(icon)} byte */")
+    out.append("static const unsigned char TILE_ICON0[] = {")
+    for k in range(0, len(icon), 20):
+        out.append("  " + ",".join(f"0x{b:02x}" for b in icon[k:k + 20]) + ",")
+    out.append("};")
+    out.append(f"#define TILE_ICON0_LEN {len(icon)}u")
+    out.append(f'#define APP_VERSION "{app_version()}"')
     out.append("")
     return "\n".join(out)
 

@@ -6,6 +6,8 @@ const $ = (id) => document.getElementById(id);
 const AGENT_PORT = 9314;
 // Versione payload: pagina servita dall'agente sulla PS5, logica in local.js
 const PAYLOAD = !!window.PS5LOCAL;
+// Browser della PS5 (icona in Contenuti multimediali): si guarda dalla TV, tutto più grande.
+if (/PlayStation/i.test(navigator.userAgent)) document.documentElement.classList.add("tv");
 
 const st = {
   path: "/",
@@ -50,7 +52,7 @@ function setIcon(id, name, label) { $(id).innerHTML = icon(name) + (label ? `<sp
 
 // ------------------------------------------------------------------ utilità
 function esc(s) {
-  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 function fmtSize(b) {
   if (b === null || b === undefined) return "—";
@@ -59,7 +61,7 @@ function fmtSize(b) {
   while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
   return (i === 0 ? v : v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2)).toString().replace(".", ",") + " " + u[i];
 }
-function fmtNum(n) { return (n ?? 0).toLocaleString("it-IT"); }
+function fmtNum(n) { return (n == null ? 0 : n).toLocaleString("it-IT"); }
 function fmtDate(ts) {
   if (!ts) return "—";
   const d = new Date(ts * 1000);
@@ -168,7 +170,7 @@ async function refreshState() {
     $("dataStatus").innerHTML = `<span class="warn">${esc(e.message)}</span>`;
   } finally {
     clearTimeout(st.pollTimer);
-    const scanning = st.state?.session?.scan?.state === "running";
+    const scanning = !!(st.state && st.state.session && st.state.session.scan && st.state.session.scan.state === "running");
     st.pollTimer = setTimeout(refreshState, scanning ? 1000 : 4000);
   }
 }
@@ -250,13 +252,13 @@ function renderState() {
 
 function diskMeter(d, cls) {
   if (!d.total) return "";
-  const used = d.total - (d.free ?? 0);
+  const used = d.total - (d.free == null ? 0 : d.free);
   const filesPct = Math.min(100, (d.size / d.total) * 100);
   const otherPct = Math.max(0, Math.min(100 - filesPct, ((used - d.size) / d.total) * 100));
   return `<div class="meter ${cls || ""}"><div class="m-files" style="width:${filesPct}%"></div><div class="m-other" style="width:${otherPct}%"></div></div>`;
 }
 function renderSideDisks(sess) {
-  const list = sess.summary?.storages || [];
+  const list = (sess.summary && sess.summary.storages) || [];
   const box = $("sideDisks");
   if (!list.length) { box.innerHTML = `<div class="side-empty">${sess.has_data ? "Nessun disco" : "In attesa della prima lettura"}</div>`; return; }
   box.innerHTML = list.map((d, i) => `<button data-disk="${i}" title="${esc(d.path)}">
@@ -267,8 +269,8 @@ function renderSideDisks(sess) {
 }
 
 function renderProfiles() {
-  const profs = st.state?.profiles || [];
-  const sess = st.state?.session;
+  const profs = (st.state && st.state.profiles) || [];
+  const sess = st.state && st.state.session;
   $("savedProfiles").innerHTML = profs.length ? `<p class="saved-label">Console salvate</p><div class="profiles">` +
     profs.map((p, i) => `<button data-prof="${i}"><span class="f-main">${esc(p.name)}
       <span class="sub">${esc(p.host)} · ${isAgent(p) ? "agente" : "FTP " + p.port}</span></span></button>`).join("") + `</div>` : "";
@@ -293,7 +295,7 @@ async function doConnect(host, port, name) {
     const s = await POST("/api/connect", { host, port: +port, name });
     closeModal();
     st.state = s; st.seq = -1; st.path = "/"; st.hist = []; st.forceWelcome = false; st.games = null; st.residues = null;
-    toast(s.connect?.note || "Collegata. Lettura della PS5 in corso.");
+    toast((s.connect && s.connect.note) || "Collegata. Lettura della PS5 in corso.");
     setTab("overview");
     refreshState();
   } catch (e) {
@@ -367,7 +369,7 @@ function setTab(t) {
   refreshTab(false);
 }
 async function refreshTab(dataChanged) {
-  if (!st.state?.session) return;
+  if (!st.state || !st.state.session) return;
   if (st.tab === "explore") return loadListing(st.path, true);
   if (st.tab === "overview") { await ensureGames(dataChanged); await ensureResidues(dataChanged); return renderOverview(); }
   if (st.tab === "games") { await ensureGames(dataChanged); return renderGames(); }
@@ -385,7 +387,7 @@ function goToPath(p) { setTab("explore"); st.highlight = p; navigate(parentOf(p)
 
 // ------------------------------------------------------------------ panoramica
 function renderOverview() {
-  const sess = st.state?.session;
+  const sess = st.state && st.state.session;
   const box = $("overview");
   if (!sess) return;
   if (!sess.has_data) {
@@ -393,7 +395,7 @@ function renderOverview() {
       dalle volte successive vedrai subito i dati salvati mentre l'app li aggiorna.</p>`;
     return;
   }
-  const disks = sess.summary?.storages || [];
+  const disks = (sess.summary && sess.summary.storages) || [];
   const anyFree = disks.some((d) => d.total);
   let html = `<div class="section"><h2>Dischi</h2><div class="card"><table class="tbl">
     <tr><th>Disco</th><th>Occupazione</th><th class="r">Libero</th><th class="r">Totale</th><th class="r">Letti dall'app</th></tr>` +
@@ -410,7 +412,7 @@ function renderOverview() {
   const games = (st.games || []).slice(0, 6);
   const res = (st.residues || []).filter((r) => r.reclaimable);
   const resSize = res.reduce((a, r) => a + r.size, 0);
-  html += `<div class="grid2"><div class="section"><h2>Giochi più grandi ${st.games?.length ? `<button class="linkbtn" id="goGames">Tutti (${st.games.length})</button>` : ""}</h2>`;
+  html += `<div class="grid2"><div class="section"><h2>Giochi più grandi ${st.games && st.games.length ? `<button class="linkbtn" id="goGames">Tutti (${st.games.length})</button>` : ""}</h2>`;
   html += games.length ? `<div class="card"><table class="tbl compact">${games.map((g, i) => `<tr class="click" data-g="${i}">
       <td>${esc(g.name || g.title_id)}<span class="sub">${esc(g.title_id)} · ${esc(storageName(g))}</span></td>
       <td class="r"><b>${fmtSize(g.total)}</b></td></tr>`).join("")}</table></div>` : `<p class="muted">Nessun gioco trovato.</p>`;
@@ -501,7 +503,7 @@ function oldName(n, isDir) {
 
 // ------------------------------------------------------------------ file: elenco
 async function loadListing(path, keepSel, selectPath) {
-  if (!st.state?.session) return;
+  if (!st.state || !st.state.session) return;
   try {
     const l = await GET("/api/list?path=" + encodeURIComponent(path));
     if (!l.exists && !l.no_data && path !== "/") return loadListing(parentOf(path), false, selectPath);
@@ -542,7 +544,7 @@ function renderCrumbs() {
 
 function sortedChildren() {
   const f = $("filter").value.trim().toLowerCase();
-  let kids = [...(st.listing?.children || [])];
+  let kids = [...((st.listing && st.listing.children) || [])];
   if (f) kids = kids.filter((c) => c.name.toLowerCase().includes(f) || (c.game || "").toLowerCase().includes(f));
   const k = st.sortKey, dir = st.sortAsc ? 1 : -1;
   kids.sort((a, b) => {
@@ -664,7 +666,7 @@ $("rows").addEventListener("contextmenu", (e) => {
   if (n === 1 && c.residue && c.residue.kind !== "mounted") items.push({ t: "Rinomina in _OLD", f: () => startAction("rename", [c.path], oldName(c.name, c.is_dir)) });
   items.push({ t: "Sposta…", f: () => startAction("move") });
   items.push({ t: "Rileggi dalla PS5", f: () => refreshPath(c.path) });
-  items.push({ t: "Copia percorso", f: () => navigator.clipboard?.writeText(c.path).then(() => toast("Percorso copiato")) });
+  items.push({ t: "Copia percorso", f: () => { if (navigator.clipboard) navigator.clipboard.writeText(c.path).then(() => toast("Percorso copiato")); } });
   items.push(null);
   items.push({ t: n > 1 ? `Elimina ${n} elementi…` : "Elimina…", k: "Canc", f: () => startAction("delete"), cls: "danger" });
   const m = $("ctxMenu");
@@ -812,7 +814,7 @@ document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && e.target.id === "filter") { e.target.value = ""; renderRows(); e.target.blur(); }
     return;
   }
-  if (e.key === "F5") { e.preventDefault(); if (st.state?.session) startScan(); return; }
+  if (e.key === "F5") { e.preventDefault(); if (st.state && st.state.session) startScan(); return; }
   if (st.tab !== "explore") return;
   if (e.key === "Backspace") { e.preventDefault(); navigate(parentOf(st.path)); }
   if (e.key === "ArrowLeft" && e.altKey) { e.preventDefault(); goBack(); }

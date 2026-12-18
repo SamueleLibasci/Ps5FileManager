@@ -10,9 +10,9 @@ Ci sono **due versioni**, con la stessa interfaccia:
 
 | | Versione PC | Versione payload |
 |---|---|---|
-| Cosa serve | PS5 + PC con Python | solo la PS5 e un browser (telefono, PC, tablet) |
-| Come si avvia | `avvia.bat` sul PC, poi Collega | invii `ps5space-agent.elf` alla PS5 e apri `http://IP_PS5:9315` |
-| Dove restano cache e impostazioni | sul PC | nel browser che usi |
+| Cosa serve | PS5 + PC con Python | solo la PS5 |
+| Come si avvia | `avvia.bat` sul PC, poi Collega | invii `ps5space-agent.elf` alla PS5 e apri l'icona in **Contenuti multimediali** (oppure `http://IP_PS5:9315` da telefono o PC) |
+| Dove restano cache e impostazioni | sul PC | nel browser che usi (quello della PS5 o un altro) |
 | Senza agente (solo FTP) | sì | no |
 
 In entrambe sulla PS5 gira lo stesso piccolo **agente** (`ps5space-agent.elf`):
@@ -23,15 +23,28 @@ non serve nessun server FTP.
 1. Sulla PS5 avvia il jailbreak (**Relapse** + **onionHEN**).
 2. Invia `ps5space/payload/ps5space-agent.elf` alla console con il **Payload manager**,
    con **ps5upload → Invia payload** o con qualsiasi strumento che usa la porta 9021.
-3. Sulla PS5 compare la notifica **"PS5 Space Explorer attivo: apri http://IP:9315 nel browser"**.
-4. Apri quell'indirizzo dal browser del telefono o del PC (stessa rete della PS5).
-   La scansione parte da sola.
+3. Sulla PS5 compare la notifica **"PS5 Space Explorer attivo: aprilo da Contenuti
+   multimediali o da http://IP:9315 nel browser"**. Al primo invio compare anche
+   **"icona aggiunta in Contenuti multimediali"**.
+4. Sulla PS5 vai in **Contenuti multimediali** e apri **PS5 Space Explorer**: la gestione
+   si apre nel browser della console, già collegata. La scansione parte da sola.
+   In alternativa apri `http://IP:9315` dal browser del telefono o del PC (stessa rete).
+
+L'icona è un collegamento alla pagina dell'agente (`http://127.0.0.1:9315/`), creato
+come fanno BFpilot e il Payload manager: `/user/app/SPEX00001/sce_sys` con `param.json`
+e `icon0.png`, registrato con `sceAppInstUtilAppInstallTitleDir`. Non contiene
+programmi: se l'agente non è attivo, la pagina non si apre. L'agente la crea solo la
+prima volta o quando cambia, e se il firmware non lo permette parte lo stesso, senza
+icona (la notifica dice il codice d'errore).
 
 Note:
 - **cache, impostazioni e registro delle azioni restano nel browser.** Da un altro
   dispositivo la prima scansione si rifà da capo.
-- **dopo un riavvio della PS5** l'agente va reinviato (come ogni payload). Poi ricarica la pagina.
-- **non c'è un'icona nel menu della PS5**: l'interfaccia si apre solo dal browser.
+- **dopo un riavvio della PS5** l'agente va reinviato (come ogni payload). Poi riapri
+  l'icona o ricarica la pagina. Se il tuo caricatore ha l'avvio automatico dei payload,
+  aggiungi lì `ps5space-agent.elf`.
+- **l'icona resta nel menu** anche quando l'agente non è attivo; per toglierla elimina
+  la cartella `/user/app/SPEX00001` (o l'icona dal menu).
 - la pagina parla solo con l'agente della PS5 che l'ha servita. L'agente rifiuta
   richieste da altri siti (controlla l'intestazione `X-PS5Space`, l'origine e il nome
   host), quindi una pagina web qualsiasi non può usarlo di nascosto.
@@ -99,7 +112,9 @@ nell'ELF e compressa, e accetta gli stessi comandi su `POST /cmd`. Rispetto all'
 - non attraversa mai un altro disco montato dentro la cartella che elimina o sposta
   (es. i mount di ShadowMount): quel contenuto resta intatto;
 - compilato con le stesse opzioni e librerie di `ftpsrv-ps5.elf`, e usa solo funzioni
-  di sistema già usate dai payload inclusi in Relapse;
+  di sistema già usate dai payload inclusi in Relapse. Unica aggiunta (dalla 1.0.4):
+  le due funzioni di `libSceAppInstUtil` per l'icona nel menu, importate *weak*: se
+  mancano, l'agente parte comunque;
 - rete di sicurezza propria: l'agente rifiuta di eliminare o spostare le cartelle di
   primo e secondo livello (`/user/app`, `/mnt/usb0`, …) e le aree di sistema
   (`/system*`, `/preinst*`, `/update`, `/dev`, `/proc`), anche se glielo chiedesse l'app.

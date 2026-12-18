@@ -100,9 +100,26 @@
   }
 
   // Esegue un comando e chiama onRecord(campi) per ogni riga di dati.
+  function textReader(r) {
+    let done = false;
+    return {
+      read: async () => {
+        if (done) return { done: true };
+        done = true;
+        return { done: false, value: new TextEncoder().encode(await r.text()) };
+      },
+      cancel: () => {},
+    };
+  }
+  // AbortController manca nei browser molto vecchi: senza, l'annullamento non interrompe la richiesta.
+  function newCtrl() {
+    return typeof AbortController !== "undefined" ? new AbortController() : { signal: undefined, abort() {} };
+  }
+
   async function stream(fields, onRecord, signal) {
     const r = await post(fields, signal);
-    const reader = r.body.getReader();
+    // Browser senza lettura a pezzi della risposta: si legge tutta alla fine.
+    const reader = r.body && r.body.getReader ? r.body.getReader() : textReader(r);
     const dec = new TextDecoder("utf-8");
     let buf = "", status = null, ended = false;
     const handleLine = (ln) => {
@@ -1018,6 +1035,8 @@
   // ---------------------------------------------------------------- cache (IndexedDB)
   function idb() {
     return new Promise((ok, ko) => {
+      // Alcuni browser non rispondono mai se l'archivio non è disponibile.
+      setTimeout(() => ko(new Error("IndexedDB non risponde")), 4000);
       const rq = indexedDB.open("ps5space", 1);
       rq.onupgradeneeded = () => rq.result.createObjectStore("trees");
       rq.onsuccess = () => ok(rq.result);
@@ -1064,7 +1083,7 @@
     if (S.scan && S.scan.state === "running") return false;
     S.journal = [];
     const sc = newScanState();
-    const ctrl = new AbortController();
+    const ctrl = newCtrl();
     S.scan = sc; S.scanAbort = ctrl;
     (async () => {
       const found = {};
@@ -1161,7 +1180,7 @@
       const n = t.get(p);
       if (!n || (n.size === 0 && p !== "/user")) continue;
       const d = disks[p] || {};
-      out.push({ path: p, label: storageLabel(p), size: n.size, files: n.nfiles, free: d.free ?? null, total: d.total ?? null, used: d.used ?? null });
+      out.push({ path: p, label: storageLabel(p), size: n.size, files: n.nfiles, free: d.free == null ? null : d.free, total: d.total == null ? null : d.total, used: d.used == null ? null : d.used });
     }
     return { total: t.root.size, files: t.root.nfiles, dirs: t.root.ndirs, storages: out };
   }
@@ -1454,7 +1473,7 @@
 
   async function deleteItem(job, path, res) {
     const base = job.done;
-    const ctrl = new AbortController();
+    const ctrl = newCtrl();
     job.abort = ctrl;
     const r = { files: 0, dirs: 0, errors: 0, bytes: 0, details: [] };
     try {
@@ -1482,7 +1501,7 @@
     job.unit = "byte";
     job.total = Math.max(total, 1); job.done = 0;
     const r = { status: "?", bytes: 0, error: "" };
-    const ctrl = new AbortController();
+    const ctrl = newCtrl();
     job.abort = ctrl;
     try {
       await stream(["MOVE", src, dst], (x) => {
