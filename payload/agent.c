@@ -56,7 +56,7 @@
 #  include <ps5/payload.h>
 #endif
 
-#define AGENT_VERSION "1.0.9"
+#define AGENT_VERSION "1.0.10"
 /* nome del processo, quello che mostrano PS5Upload e i gestori di payload
    (al massimo 19 caratteri). È il nome del file: PS5Upload riconosce così che
    il payload è "in esecuzione". Prima: "ps5space-agent" (fino alla 1.0.4),
@@ -446,17 +446,21 @@ cmd_df(client_t *c) {
     n = 0;
   }
   send_ok(c);
+  /* nel registro solo un riassunto: i mount sono centinaia (sandbox) */
+  static int df_logged;
+  int log_df = !df_logged;
+  df_logged = 1;
+  if(log_df) bootlog("DF: %d mount", n);
   for(int i = 0; i < n; i++) {
-    bootlog("DF: mount %s %s bsize %llu blocks %llu", mnt[i].f_mntonname,
-            mnt[i].f_fstypename, (unsigned long long)mnt[i].f_bsize,
-            (unsigned long long)mnt[i].f_blocks);
+    if(log_df && strncmp(mnt[i].f_mntonname, "/mnt/sandbox/", 13))
+      bootlog("DF: %s %s", mnt[i].f_mntonname, mnt[i].f_fstypename);
     out_statfs(c, &mnt[i]);
   }
   for(int i = 0; cand[i]; i++) {
     struct statfs sf;
     int seen = 0;
     if(statfs(cand[i], &sf)) {
-      bootlog("DF: statfs %s fallita, errno %d", cand[i], errno);
+      if(log_df) bootlog("DF: statfs %s fallita, errno %d", cand[i], errno);
       continue;
     }
     for(int j = 0; j < n && !seen; j++) {
@@ -1779,6 +1783,14 @@ main(int argc, char *argv[]) {
   g_web_fd = web;
   bootlog("porta %d ok, web %d %s", g_port, g_http_port, web >= 0 ? "ok" : "NON disponibile");
   announce(web >= 0);
+  {
+    DIR *d = opendir("/");
+    int e0 = d ? 0 : errno;
+    if(d) closedir(d);
+    struct stat st;
+    bootlog("verifica: / %s (errno %d), /user %s", d ? "leggibile" : "NON leggibile", e0,
+            lstat("/user", &st) ? "assente" : "presente");
+  }
   bootlog("pronto");
 #ifdef AGENT_HOST
   printf("listening %d\n", g_port);
