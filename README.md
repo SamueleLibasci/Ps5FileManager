@@ -23,8 +23,10 @@ non serve nessun server FTP.
 1. Sulla PS5 avvia il jailbreak (**Relapse** + **onionHEN**).
 2. Invia `ps5space/payload/ps5space-agent.elf` alla console con il **Payload manager**,
    con **ps5upload → Invia payload** o con qualsiasi strumento che usa la porta 9021.
-3. Sulla PS5 compare la notifica **"PS5 Space Explorer attivo: apri http://IP:9315 nel
+3. Appena parte, l'agente mostra **"PS5 Space Explorer: avvio agente …"**, poi la notifica **"PS5 Space Explorer attivo: apri http://IP:9315 nel
    browser"** (se l'icona c'è già: "aprilo da Contenuti multimediali o da …").
+   Se resta fermo dopo la prima notifica, ogni passaggio dell'avvio è scritto in
+   `/user/data/ps5space-agent.log` (leggibile dal file browser di ps5upload o via FTP).
 4. **Solo la prima volta**: invia anche `ps5space/payload/ps5space-icona.elf`. Aggiunge
    l'icona **PS5 Space Explorer** in **Contenuti multimediali** e poi si chiude
    (notifica "icona aggiunta in Contenuti multimediali").

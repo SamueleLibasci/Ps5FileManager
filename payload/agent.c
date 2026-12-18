@@ -56,7 +56,7 @@
 #  include <ps5/payload.h>
 #endif
 
-#define AGENT_VERSION "1.0.7"
+#define AGENT_VERSION "1.0.8"
 /* nome del processo, quello che mostrano PS5Upload e i gestori di payload
    (al massimo 19 caratteri). È il nome del file: PS5Upload riconosce così che
    il payload è "in esecuzione". Prima: "ps5space-agent" (fino alla 1.0.4),
@@ -76,6 +76,7 @@ static char g_root[PBUF] = "";       /* solo test su PC: radice finta */
 static int  g_fakedev = 0;           /* solo test: dischi diversi = EXDEV */
 static int  g_port = AGENT_PORT;
 static int  g_http_port = HTTP_PORT;
+static int  g_srv_fd = -1, g_web_fd = -1; /* porte d'ascolto, chiuse su BYE */
 static int  g_clients = 0;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static int  g_kpipe = 0;            /* 1 = pipe kernel dell'SDK rilasciata */
@@ -106,6 +107,31 @@ notify(const char *fmt, ...) {
   snprintf(req.message, sizeof req.message, "%s", msg);
   sceKernelSendNotificationRequest(0, &req, sizeof req, 0);
 #endif
+}
+
+
+/* Registro di avvio in /user/data/ps5space-agent.log: un passaggio per riga,
+   così se l'agente si ferma si vede dove (si legge con PS5Upload o via FTP).
+   Usa solo open/write/close, già importate. */
+#define BOOTLOG_MAX (64 * 1024)
+static void
+bootlog(const char *fmt, ...) {
+  char path[PBUF], line[300];
+  snprintf(path, sizeof path, "%s/user/data/ps5space-agent.log", g_root);
+  struct stat st;
+  int flags = O_WRONLY | O_CREAT | O_APPEND;
+  if(!lstat(path, &st) && st.st_size > BOOTLOG_MAX) flags |= O_TRUNC;
+  int n = snprintf(line, sizeof line, "%ld [%s] ", (long)time(NULL), AGENT_VERSION);
+  va_list ap;
+  va_start(ap, fmt);
+  n += vsnprintf(line + n, sizeof line - (size_t)n - 1, fmt, ap);
+  va_end(ap);
+  if(n > (int)sizeof line - 2) n = (int)sizeof line - 2;
+  line[n++] = '\n';
+  int fd = open(path, flags, 0644);
+  if(fd < 0) return;
+  (void)!write(fd, line, (size_t)n);
+  close(fd);
 }
 
 
@@ -1442,7 +1468,12 @@ client_thread(void *arg) {
   g_clients--;
   pthread_mutex_unlock(&g_lock);
   if(rc < 0) {
+    bootlog("chiuso su richiesta (BYE)");
     notify("PS5 Space Explorer: agente chiuso");
+    /* chiude subito le porte d'ascolto, così il nuovo agente le trova libere
+       anche se l'uscita del processo dovesse tardare */
+    if(g_srv_fd >= 0) close(g_srv_fd);
+    if(g_web_fd >= 0) close(g_web_fd);
     exit(0);
   }
   return NULL;
@@ -1668,14 +1699,17 @@ main(int argc, char *argv[]) {
   }
 
 #ifndef AGENT_HOST
-  /* come fa elfldr con "payload.elf": -1 = il processo; poi anche il thread */
-  syscall(SYS_thr_set_name, -1, PROC_NAME);
-  long tid = -1;
-  if(!syscall(SYS_thr_self, &tid)) syscall(SYS_thr_set_name, tid, PROC_NAME);
+  /* Avvio identico alla 1.0.3 (l'ultima partita sulla PS5 dell'utente): la
+     1.0.5-1.0.7 rinominavano il thread con thr_set_name/thr_self prima di
+     tutto il resto; tolto, il nome in PS5Upload restava comunque payload.elf. */
+  notify("PS5 Space Explorer: avvio agente %s...", AGENT_VERSION);
+  bootlog("avvio pid %d", (int)getpid());
   /* stessi privilegi usati da ftpsrv per leggere tutto il filesystem */
   kernel_set_ucred_authid(getpid(), 0x4801000000000013L);
+  bootlog("authid ok");
   /* ultimo uso della memoria kernel: da qui in poi la pipe resta staccata */
   g_kpipe = release_kernel_pipe() == 0 || release_kernel_pipe() == 0;
+  bootlog("pipe kernel %s", g_kpipe ? "rilasciata" : "NON rilasciata");
   if(!g_kpipe)
     notify("PS5 Space Explorer: attenzione, pipe kernel non rilasciata. "
            "Riavvia la PS5 prima di inviare di nuovo l'agente.");
@@ -1685,9 +1719,13 @@ main(int argc, char *argv[]) {
   signal(SIGPIPE, SIG_IGN);
 
   int srv = -1;
-  for(int attempt = 0; attempt < 6; attempt++) {
+  for(int attempt = 0; attempt < 8; attempt++) {
     srv = socket(AF_INET, SOCK_STREAM, 0);
-    if(srv < 0) return 1;
+    if(srv < 0) {
+      bootlog("socket fallita, errno %d", errno);
+      notify("PS5 Space Explorer: errore di rete (%d), agente non avviato", errno);
+      return 1;
+    }
     setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &(int){1}, sizeof(int));
     struct sockaddr_in a;
     memset(&a, 0, sizeof a);
@@ -1695,8 +1733,10 @@ main(int argc, char *argv[]) {
     a.sin_port = htons((uint16_t)g_port);
     a.sin_addr.s_addr = htonl(INADDR_ANY);
     if(!bind(srv, (struct sockaddr*)&a, sizeof a) && !listen(srv, 16)) {
+      g_srv_fd = srv;
       break;
     }
+    bootlog("porta %d occupata (tentativo %d, errno %d)", g_port, attempt + 1, errno);
     close(srv);
     srv = -1;
     if(attempt == 0) ask_previous_to_quit();
@@ -1706,6 +1746,7 @@ main(int argc, char *argv[]) {
     sleep(1);
   }
   if(srv < 0) {
+    bootlog("porta %d ancora occupata: esco", g_port);
     notify("PS5 Space Explorer: porta %d occupata, agente non avviato", g_port);
     return 1;
   }
@@ -1725,7 +1766,10 @@ main(int argc, char *argv[]) {
     }
     pthread_attr_destroy(&attr);
   }
+  g_web_fd = web;
+  bootlog("porta %d ok, web %d %s", g_port, g_http_port, web >= 0 ? "ok" : "NON disponibile");
   announce(web >= 0);
+  bootlog("pronto");
 #ifdef AGENT_HOST
   printf("listening %d\n", g_port);
   fflush(stdout);
