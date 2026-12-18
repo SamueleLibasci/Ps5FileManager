@@ -56,7 +56,7 @@
 #  include <ps5/payload.h>
 #endif
 
-#define AGENT_VERSION "1.0.5"
+#define AGENT_VERSION "1.0.6"
 /* nome del processo, quello che mostrano PS5Upload e i gestori di payload
    (al massimo 19 caratteri). Le versioni fino alla 1.0.4 si chiamavano
    "ps5space-agent". */
@@ -1580,170 +1580,16 @@ spawn_client(int fd, void *(*fn)(void*), int idle_secs, const char *busy_msg) {
 }
 
 /* ------------------------------------------------------- icona nel menu */
-/*
- * Icona in "Contenuti multimediali" che apre l'interfaccia nel browser della
- * PS5 (http://127.0.0.1:9315/). Stesso metodo di BFpilot e del Payload
- * manager: una cartella /user/app/SPEX00001/sce_sys con param.json
- * (applicationCategoryType 65536 = collegamento web, deeplinkUri) e icon0.png,
- * registrata con sceAppInstUtilAppInstallTitleDir (come il campione
- * install_app dell'SDK). Non c'è nessun programma (eboot): l'icona apre solo
- * la pagina, che funziona finché l'agente è attivo.
- *
- * - Le funzioni di AppInstUtil sono importate "weak": se un firmware non le ha,
- *   l'agente parte lo stesso, senza icona.
- * - Si registra solo se i file sono diversi o manca il segno di registrazione
- *   (prima volta, nuova versione): di solito l'avvio non chiama Sony.
- * - Sony non risponde sempre: si aspetta al massimo 15 secondi.
- */
-#define TILE_TITLE_ID "SPEX00001"
-#define TILE_MARK     "PS5 Space Explorer: icona registrata (1)\n"
-static int g_tile_ok;
-
-#ifndef AGENT_HOST
-int sceAppInstUtilInitialize(void) __attribute__((weak));
-int sceAppInstUtilAppInstallTitleDir(const char*, const char*, void*) __attribute__((weak));
-#endif
-
-/* niente memcmp/usleep: l'agente importa solo funzioni già usate da ftpsrv */
+/* L'icona in "Contenuti multimediali" la crea un payload a parte
+   (ps5space-icona.elf, payload/icona.c), da lanciare una volta sola: così
+   l'agente non carica librerie in più e parte sempre come prima. Qui si
+   guarda solo se c'è, per scrivere la notifica giusta. */
 static int
-same_bytes(const char *a, const char *b, size_t n) {
-  for(size_t i = 0; i < n; i++) if(a[i] != b[i]) return 0;
-  return 1;
-}
-
-static int
-file_is(const char *path, const void *data, size_t len) {
+tile_present(void) {
+  char p[PBUF];
   struct stat st;
-  if(lstat(path, &st) || !S_ISREG(st.st_mode) || st.st_size != (off_t)len) return 0;
-  int fd = open(path, O_RDONLY);
-  if(fd < 0) return 0;
-  char buf[4096];
-  size_t off = 0;
-  int same = 1;
-  while(off < len) {
-    ssize_t n = read(fd, buf, len - off < sizeof buf ? len - off : sizeof buf);
-    if(n < 0 && errno == EINTR) continue;
-    if(n <= 0 || !same_bytes(buf, (const char*)data + off, (size_t)n)) {
-      same = 0;
-      break;
-    }
-    off += (size_t)n;
-  }
-  close(fd);
-  return same && off == len;
-}
-
-static int
-write_whole(const char *path, const void *data, size_t len) {
-  char tmp[PBUF + 8];
-  snprintf(tmp, sizeof tmp, "%s.tmp", path);
-  unlink(tmp);
-  int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL, 0644);
-  if(fd < 0) return -errno;
-  size_t off = 0;
-  int rc = 0;
-  while(off < len) {
-    ssize_t n = write(fd, (const char*)data + off, len - off);
-    if(n < 0 && errno == EINTR) continue;
-    if(n <= 0) {
-      rc = n < 0 ? -errno : -EIO;
-      break;
-    }
-    off += (size_t)n;
-  }
-  if(close(fd) && !rc) rc = -errno;
-  if(!rc && rename(tmp, path)) rc = -errno;
-  if(rc) unlink(tmp);
-  return rc;
-}
-
-static int
-mkdir_ok(const char *path) {
-  if(!mkdir(path, 0755)) return 0;
-  struct stat st;
-  if(errno == EEXIST && !lstat(path, &st) && S_ISDIR(st.st_mode)) return 0;
-  return errno ? -errno : -ENOTDIR;
-}
-
-#ifndef AGENT_HOST
-static struct {
-  int rc;
-  int done;
-} g_tile_call;
-
-static void *
-tile_register_thread(void *unused) {
-  (void)unused;
-  int rc = sceAppInstUtilInitialize();
-  if(!rc) rc = sceAppInstUtilAppInstallTitleDir(TILE_TITLE_ID, "/user/app/", NULL);
-  g_tile_call.rc = rc;
-  __atomic_store_n(&g_tile_call.done, 1, __ATOMIC_RELEASE);
-  return NULL;
-}
-#endif
-
-/* 0: già installata, 1: installata ora, altro: errore (errno negativo o codice Sony) */
-static int
-install_tile(void) {
-  char app[PBUF], dir[PBUF], sys[PBUF], param[PBUF], icon[PBUF], mark[PBUF];
-  char json[512];
-  int jl = snprintf(json, sizeof json,
-                    "{\n"
-                    "  \"applicationCategoryType\": 65536,\n"
-                    "  \"titleId\": \"" TILE_TITLE_ID "\",\n"
-                    "  \"deeplinkUri\": \"http://127.0.0.1:%d/\",\n"
-                    "  \"localizedParameters\": {\n"
-                    "    \"defaultLanguage\": \"en-US\",\n"
-                    "    \"en-US\": {\n"
-                    "      \"titleName\": \"PS5 Space Explorer\"\n"
-                    "    }\n"
-                    "  }\n"
-                    "}\n", g_http_port);
-  if(jl <= 0 || jl >= (int)sizeof json) return -EINVAL;
-  snprintf(app, sizeof app, "%s/user/app", g_root);
-  snprintf(dir, sizeof dir, "%s/" TILE_TITLE_ID, app);
-  snprintf(sys, sizeof sys, "%s/sce_sys", dir);
-  snprintf(param, sizeof param, "%s/param.json", sys);
-  snprintf(icon, sizeof icon, "%s/icon0.png", sys);
-  snprintf(mark, sizeof mark, "%s/.ps5space-registered", dir);
-
-  if(file_is(param, json, (size_t)jl) && file_is(icon, TILE_ICON0, TILE_ICON0_LEN) &&
-     file_is(mark, TILE_MARK, strlen(TILE_MARK))) return 0;
-
-#ifndef AGENT_HOST
-  if(!sceAppInstUtilInitialize || !sceAppInstUtilAppInstallTitleDir) return -ENOSYS;
-#endif
-  int rc = mkdir_ok(app);
-  if(!rc) rc = mkdir_ok(dir);
-  if(!rc) rc = mkdir_ok(sys);
-  if(!rc && unlink(mark) && errno != ENOENT) rc = -errno;
-  if(!rc && !file_is(param, json, (size_t)jl)) rc = write_whole(param, json, (size_t)jl);
-  if(!rc && !file_is(icon, TILE_ICON0, TILE_ICON0_LEN)) rc = write_whole(icon, TILE_ICON0, TILE_ICON0_LEN);
-  if(rc) return rc;
-
-#ifndef AGENT_HOST
-  pthread_t t;
-  pthread_attr_t attr;
-  pthread_attr_init(&attr);
-  pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-  rc = pthread_create(&t, &attr, tile_register_thread, NULL);
-  pthread_attr_destroy(&attr);
-  if(rc) return -rc;
-  for(int i = 0; i < 15 && !__atomic_load_n(&g_tile_call.done, __ATOMIC_ACQUIRE); i++) sleep(1);
-  if(!__atomic_load_n(&g_tile_call.done, __ATOMIC_ACQUIRE)) return -ETIMEDOUT;
-  rc = g_tile_call.rc;
-  if(rc) return rc;
-#endif
-  write_whole(mark, TILE_MARK, strlen(TILE_MARK));
-  return 1;
-}
-
-static void
-tile_report(int rc) {
-  if(rc == 0) return;
-  if(rc == 1) notify("PS5 Space Explorer: icona aggiunta in Contenuti multimediali");
-  else notify("PS5 Space Explorer: icona nel menu non creata (codice 0x%08x). "
-              "L'interfaccia resta disponibile dal browser.", (unsigned)rc);
+  snprintf(p, sizeof p, "%s/user/app/SPEX00001/sce_sys/param.json", g_root);
+  return !lstat(p, &st) && S_ISREG(st.st_mode);
 }
 
 static int
@@ -1790,7 +1636,7 @@ announce(int web) {
       if(!strncmp(i->ifa_name, "lo", 2)) continue;
       inet_ntop(AF_INET, &((struct sockaddr_in*)i->ifa_addr)->sin_addr, ip, sizeof ip);
       if(!strncmp(ip, "0.", 2)) continue;
-      if(web && g_tile_ok) notify("PS5 Space Explorer attivo: aprilo da Contenuti multimediali "
+      if(web && tile_present()) notify("PS5 Space Explorer attivo: aprilo da Contenuti multimediali "
                                   "o da http://%s:%d nel browser", ip, g_http_port);
       else if(web) notify("PS5 Space Explorer attivo: apri http://%s:%d nel browser", ip, g_http_port);
       else notify("PS5 Space Explorer: agente attivo su %s:%d", ip, g_port);
@@ -1805,12 +1651,6 @@ announce(int web) {
 
 int
 main(int argc, char *argv[]) {
-#ifdef AGENT_HOST
-  int tile = 0;               /* nei test l'icona si prova solo con --tile */
-#else
-  int tile = 1;
-#endif
-  int tile_rc = 0;
   for(int i = 1; i < argc; i++) {
     if(!strcmp(argv[i], "--root") && i + 1 < argc) {
       snprintf(g_root, sizeof g_root, "%s", argv[++i]);
@@ -1823,10 +1663,6 @@ main(int argc, char *argv[]) {
       g_http_port = atoi(argv[++i]);
     } else if(!strcmp(argv[i], "--fake-devices")) {
       g_fakedev = 1;
-    } else if(!strcmp(argv[i], "--tile")) {
-      tile = 1;
-    } else if(!strcmp(argv[i], "--no-tile")) {
-      tile = 0;
     }
   }
 
@@ -1835,13 +1671,8 @@ main(int argc, char *argv[]) {
   syscall(SYS_thr_set_name, -1, PROC_NAME);
   long tid = -1;
   if(!syscall(SYS_thr_self, &tid)) syscall(SYS_thr_set_name, tid, PROC_NAME);
-  /* icona nel menu: con l'identità data dal caricatore, come BFpilot e il
-     campione dell'SDK. Se mancano i permessi sui file si riprova dopo. */
-  if(tile) tile_rc = install_tile();
   /* stessi privilegi usati da ftpsrv per leggere tutto il filesystem */
   kernel_set_ucred_authid(getpid(), 0x4801000000000013L);
-  if(tile && (tile_rc == -EACCES || tile_rc == -EPERM || tile_rc == -EROFS))
-    tile_rc = install_tile();
   /* ultimo uso della memoria kernel: da qui in poi la pipe resta staccata */
   g_kpipe = release_kernel_pipe() == 0 || release_kernel_pipe() == 0;
   if(!g_kpipe)
@@ -1849,7 +1680,6 @@ main(int argc, char *argv[]) {
            "Riavvia la PS5 prima di inviare di nuovo l'agente.");
 #else
   g_kpipe = 1;
-  if(tile) tile_rc = install_tile();
 #endif
   signal(SIGPIPE, SIG_IGN);
 
@@ -1894,9 +1724,7 @@ main(int argc, char *argv[]) {
     }
     pthread_attr_destroy(&attr);
   }
-  g_tile_ok = tile && (tile_rc == 0 || tile_rc == 1);
   announce(web >= 0);
-  if(web >= 0 && tile) tile_report(tile_rc);
 #ifdef AGENT_HOST
   printf("listening %d\n", g_port);
   fflush(stdout);

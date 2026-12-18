@@ -11,7 +11,7 @@ Ci sono **due versioni**, con la stessa interfaccia:
 | | Versione PC | Versione payload |
 |---|---|---|
 | Cosa serve | PS5 + PC con Python | solo la PS5 |
-| Come si avvia | `avvia.bat` sul PC, poi Collega | invii `ps5space-agent.elf` alla PS5 e apri l'icona in **Contenuti multimediali** (oppure `http://IP_PS5:9315` da telefono o PC) |
+| Come si avvia | `avvia.bat` sul PC, poi Collega | invii `ps5space-agent.elf` alla PS5 e apri l'icona in **Contenuti multimediali** (la crea una volta `ps5space-icona.elf`), oppure `http://IP_PS5:9315` da telefono o PC |
 | Dove restano cache e impostazioni | sul PC | nel browser che usi (quello della PS5 o un altro) |
 | Senza agente (solo FTP) | sì | no |
 
@@ -23,19 +23,22 @@ non serve nessun server FTP.
 1. Sulla PS5 avvia il jailbreak (**Relapse** + **onionHEN**).
 2. Invia `ps5space/payload/ps5space-agent.elf` alla console con il **Payload manager**,
    con **ps5upload → Invia payload** o con qualsiasi strumento che usa la porta 9021.
-3. Sulla PS5 compare la notifica **"PS5 Space Explorer attivo: aprilo da Contenuti
-   multimediali o da http://IP:9315 nel browser"**. Al primo invio compare anche
-   **"icona aggiunta in Contenuti multimediali"**.
-4. Sulla PS5 vai in **Contenuti multimediali** e apri **PS5 Space Explorer**: la gestione
-   si apre nel browser della console, già collegata. La scansione parte da sola.
-   In alternativa apri `http://IP:9315` dal browser del telefono o del PC (stessa rete).
+3. Sulla PS5 compare la notifica **"PS5 Space Explorer attivo: apri http://IP:9315 nel
+   browser"** (se l'icona c'è già: "aprilo da Contenuti multimediali o da …").
+4. **Solo la prima volta**: invia anche `ps5space/payload/ps5space-icona.elf`. Aggiunge
+   l'icona **PS5 Space Explorer** in **Contenuti multimediali** e poi si chiude
+   (notifica "icona aggiunta in Contenuti multimediali").
+5. Apri l'icona: la gestione si apre nel browser della console, già collegata, e la
+   scansione parte da sola. In alternativa apri `http://IP:9315` dal browser del
+   telefono o del PC (stessa rete).
 
 L'icona è un collegamento alla pagina dell'agente (`http://127.0.0.1:9315/`), creato
 come fanno BFpilot e il Payload manager: `/user/app/SPEX00001/sce_sys` con `param.json`
 e `icon0.png`, registrato con `sceAppInstUtilAppInstallTitleDir`. Non contiene
-programmi: se l'agente non è attivo, la pagina non si apre. L'agente la crea solo la
-prima volta o quando cambia, e se il firmware non lo permette parte lo stesso, senza
-icona (la notifica dice il codice d'errore).
+programmi: se l'agente non è attivo, la pagina non si apre.
+È un payload separato apposta: le librerie di installazione di Sony le carica solo lui.
+Nelle versioni 1.0.4 e 1.0.5 le caricava l'agente, e sul firmware 13.60 l'agente non
+partiva più.
 
 Note:
 - **cache, impostazioni e registro delle azioni restano nel browser.** Da un altro
@@ -112,9 +115,8 @@ nell'ELF e compressa, e accetta gli stessi comandi su `POST /cmd`. Rispetto all'
 - non attraversa mai un altro disco montato dentro la cartella che elimina o sposta
   (es. i mount di ShadowMount): quel contenuto resta intatto;
 - compilato con le stesse opzioni e librerie di `ftpsrv-ps5.elf`, e usa solo funzioni
-  di sistema già usate dai payload inclusi in Relapse. Unica aggiunta (dalla 1.0.4):
-  le due funzioni di `libSceAppInstUtil` per l'icona nel menu, importate *weak*: se
-  mancano, l'agente parte comunque;
+  di sistema già usate dai payload inclusi in Relapse (l'icona nel menu la crea il
+  payload separato `ps5space-icona.elf`);
 - rete di sicurezza propria: l'agente rifiuta di eliminare o spostare le cartelle di
   primo e secondo livello (`/user/app`, `/mnt/usb0`, …) e le aree di sistema
   (`/system*`, `/preinst*`, `/update`, `/dev`, `/proc`), anche se glielo chiedesse l'app.
@@ -134,7 +136,7 @@ nell'ELF e compressa, e accetta gli stessi comandi su `POST /cmd`. Rispetto all'
 Per ricompilarlo:
 ```bash
 export PS5_PAYLOAD_SDK=/percorso/ps5-payload-sdk
-make -C payload install     # crea l'ELF e lo copia in ps5space/payload/
+make -C payload install     # crea i due ELF e li copia in ps5space/payload/
 make -C payload host        # versione Linux usata dai test (--root DIR, --port N)
 ```
 L'interfaccia inclusa nell'agente (`payload/webui.h`) viene rigenerata da `make` quando

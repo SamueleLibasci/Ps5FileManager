@@ -11,8 +11,8 @@ Differenze rispetto alla versione per PC (fatte qui, i file restano uguali):
   * index.html: carica local.js prima di app.js (la logica che sul PC fa
     Python, qui gira nel browser e parla con l'agente).
 
-Nello stesso file va anche payload/icon0.png, l'icona che l'agente installa nel
-menu "Contenuti multimediali" della PS5 (vedi make_icon.py).
+Scrive anche payload/icon.h con payload/icon0.png, l'icona che
+ps5space-icona.elf installa nel menu "Contenuti multimediali" (vedi make_icon.py).
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "..", "ps5space", "static")
 OUT = os.path.join(HERE, "webui.h")
+ICON_OUT = os.path.join(HERE, "icon.h")
 
 FILES = [
     ("/index.html", "index.html", "text/html; charset=utf-8"),
@@ -89,11 +90,16 @@ def render() -> str:
     out.append("};")
     out.append(f"#define WEBUI_COUNT {len(FILES)}")
     out.append("")
-    # icona del menu "Contenuti multimediali" (payload/icon0.png, non compressa)
+    return "\n".join(out)
+
+
+def render_icon() -> str:
+    """icon.h: l'icona del menu "Contenuti multimediali" per ps5space-icona.elf."""
     with open(os.path.join(HERE, "icon0.png"), "rb") as f:
         icon = f.read()
-    out.append(f"/* icon0.png: {len(icon)} byte */")
-    out.append("static const unsigned char TILE_ICON0[] = {")
+    out = ["/* GENERATO da payload/gen_webui.py: non modificare a mano. */",
+           f"/* payload/icon0.png: {len(icon)} byte */",
+           "static const unsigned char TILE_ICON0[] = {"]
     for k in range(0, len(icon), 20):
         out.append("  " + ",".join(f"0x{b:02x}" for b in icon[k:k + 20]) + ",")
     out.append("};")
@@ -104,20 +110,25 @@ def render() -> str:
 
 
 def main() -> int:
-    text = render()
+    outputs = [(OUT, render()), (ICON_OUT, render_icon())]
     if "--check" in sys.argv:
-        try:
-            with open(OUT, encoding="utf-8") as f:
-                cur = f.read()
-        except OSError:
-            cur = ""
-        if cur != text:
-            print("payload/webui.h non è aggiornato: esegui python3 payload/gen_webui.py")
+        stale = []
+        for path, text in outputs:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    cur = f.read()
+            except OSError:
+                cur = ""
+            if cur != text:
+                stale.append(os.path.basename(path))
+        if stale:
+            print(f"payload/{', '.join(stale)} non aggiornato: esegui python3 payload/gen_webui.py")
             return 1
         return 0
-    with open(OUT, "w", encoding="utf-8", newline="\n") as f:
-        f.write(text)
-    print(f"scritto {OUT}")
+    for path, text in outputs:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        print(f"scritto {path}")
     return 0
 
 

@@ -6,3 +6,5 @@ dist/
 .venv/
 payload/agent-host
 payload/ps5space-agent.elf
+payload/icona-host
+payload/ps5space-icona.elf

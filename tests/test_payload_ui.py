@@ -154,72 +154,45 @@ class PayloadServerTest(unittest.TestCase):
         self.assertEqual(r.status, 404)
 
 
-class TileTest(unittest.TestCase):
-    """Icona in Contenuti multimediali: nei test si controllano solo i file
+class IconTest(unittest.TestCase):
+    """ps5space-icona.elf: nei test si controllano i file dell'icona
     (sulla PS5 poi li registra sceAppInstUtilAppInstallTitleDir)."""
 
-    @classmethod
-    def setUpClass(cls):
-        cls.exe = _build()
-        if not cls.exe:
-            raise unittest.SkipTest("compilatore C non disponibile")
-
-    def run_agent(self, root, *extra):
-        port = _free_pair()
-        proc = subprocess.Popen([self.exe, "--root", root, "--port", str(port), *extra],
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    def test_icon_files(self):
+        exe = os.path.join(tempfile.mkdtemp(prefix="icona_"), "icona-host")
         try:
-            self.assertIn("listening", proc.stdout.readline())
-        finally:
-            proc.kill()
-            proc.wait()
-            proc.stdout.close()
-        return port
-
-    def test_tile_files(self):
-        root = tempfile.mkdtemp(prefix="ps5tile_")
+            subprocess.run(["cc", "-O1", "-DICON_HOST", "-o", exe, os.path.join(PAYLOAD, "icona.c")],
+                           check=True, capture_output=True, timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            self.skipTest("compilatore C non disponibile")
+        root = tempfile.mkdtemp(prefix="ps5icon_")
         os.makedirs(os.path.join(root, "user/app"))     # come sulla PS5
         try:
-            port = self.run_agent(root, "--tile")
+            for _ in range(2):                           # rilanciarlo non dà errori
+                r = subprocess.run([exe, "--root", root], capture_output=True, text=True, timeout=30)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn("icona aggiunta", r.stdout)
             sce = os.path.join(root, "user/app/SPEX00001/sce_sys")
             with open(os.path.join(sce, "param.json"), encoding="utf-8") as f:
                 param = json.load(f)
             self.assertEqual(param["applicationCategoryType"], 65536)
             self.assertEqual(param["titleId"], "SPEX00001")
-            self.assertEqual(param["deeplinkUri"], f"http://127.0.0.1:{port + 1}/")
-            with open(os.path.join(sce, "icon0.png"), "rb") as f:
-                self.assertEqual(f.read(8), b"\x89PNG\r\n\x1a\n")
-            with open(os.path.join(ROOT, "payload", "icon0.png"), "rb") as f, \
+            self.assertEqual(param["deeplinkUri"], "http://127.0.0.1:9315/")
+            with open(os.path.join(PAYLOAD, "icon0.png"), "rb") as f, \
                     open(os.path.join(sce, "icon0.png"), "rb") as g:
                 self.assertEqual(f.read(), g.read())
-            mark = os.path.join(root, "user/app/SPEX00001/.ps5space-registered")
-            self.assertTrue(os.path.isfile(mark))
-            self.assertFalse([n for n in os.listdir(sce) if n.endswith(".tmp")])
-            # avvio successivo con la stessa porta: nessuna riscrittura
-            before = {n: os.stat(os.path.join(sce, n)).st_mtime_ns for n in os.listdir(sce)}
-            mark_before = os.stat(mark).st_mtime_ns
-            time.sleep(0.05)
-            proc = subprocess.Popen([self.exe, "--root", root, "--port", str(port), "--tile"],
-                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-            try:
-                self.assertIn("listening", proc.stdout.readline())
-            finally:
-                proc.kill()
-                proc.wait()
-                proc.stdout.close()
-            after = {n: os.stat(os.path.join(sce, n)).st_mtime_ns for n in os.listdir(sce)}
-            self.assertEqual(before, after)
-            self.assertEqual(mark_before, os.stat(mark).st_mtime_ns)
+            self.assertEqual(sorted(os.listdir(sce)), ["icon0.png", "param.json"])
         finally:
             shutil.rmtree(root, ignore_errors=True)
 
-    def test_no_tile_by_default_in_tests(self):
-        root = tempfile.mkdtemp(prefix="ps5tile_")
-        try:
-            self.run_agent(root)
-            self.assertFalse(os.path.exists(os.path.join(root, "user/app/SPEX00001")))
-        finally:
-            shutil.rmtree(root, ignore_errors=True)
+    def test_agent_does_not_load_install_libraries(self):
+        # dalla 1.0.4 alla 1.0.5 l'agente caricava libSceAppInstUtil e sul 13.60
+        # non partiva più: l'icona resta nel payload separato
+        with open(os.path.join(PAYLOAD, "agent.c"), encoding="utf-8") as f:
+            self.assertNotIn("sceAppInstUtil", f.read())
+        with open(os.path.join(PAYLOAD, "Makefile"), encoding="utf-8") as f:
+            rule = f.read().split("$(ELF): agent.c")[1].split("\n\n")[0]
+        self.assertNotIn("-lSce", rule)
 
 
 def _has_playwright() -> bool:
