@@ -4,104 +4,133 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="token" content="__TOKEN__">
+<meta name="color-scheme" content="light dark">
 <title>PS5 Space Explorer</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header class="topbar">
-  <div class="brand">PS5 <b>Space Explorer</b> <span class="ver">v__VERSION__</span></div>
-  <div id="connChip" class="connchip hidden">
-    <span class="dot" id="connDot"></span>
-    <span id="connName"></span>
-    <button class="linkbtn" id="changeConnBtn">Cambia</button>
-  </div>
-  <div class="scanbox">
-    <div id="dataStatus" class="datastatus"></div>
-    <button id="rescanBtn" class="btn primary big hidden" title="Rilegge tutto dalla PS5 (F5)">⟳ Riscansiona</button>
-    <button id="cancelScanBtn" class="btn ghost hidden">Annulla</button>
-    <button id="helpBtn" class="btn ghost icon" title="Guida rapida">?</button>
-    <button id="settingsBtn" class="btn ghost icon" title="Impostazioni">⚙</button>
-  </div>
-</header>
 
-<div id="scanBar" class="scanbar hidden"><div class="scanbar-fill"></div><span id="scanText"></span></div>
-<div id="banner" class="banner hidden"></div>
-
-<!-- Schermata di benvenuto / collegamento -->
-<section id="welcome" class="welcome hidden">
-  <div class="card wide">
-    <h1>Collega la tua PS5</h1>
-    <ol class="steps">
-      <li>Sulla PS5 avvia il <b>jailbreak</b> (Relapse) e <b>onionHEN</b> (o etaHEN).</li>
-      <li>PC e PS5 devono essere sulla <b>stessa rete</b> (stesso Wi-Fi/router).</li>
-      <li>Premi <b>Collega</b>: l'app invia da sola alla PS5 il suo piccolo <b>agente</b>
-        (come fa ps5upload, tramite la porta 9021). Non serve nessun server FTP.<br>
-        <span class="muted">Se preferisci l'FTP (onionHEN → Toolbox → Plugins → FTP Server, o ftpsrv)
-        funziona lo stesso, ma è più lento e non mostra lo spazio libero.</span></li>
-    </ol>
-    <div class="big-actions">
-      <button id="discoverBtn" class="btn primary big">🔍 Cerca la PS5 in rete</button>
-      <span class="muted">oppure scrivi l'indirizzo IP</span>
+<!-- Barra laterale: console, sezioni, dischi, stato dei dati -->
+<aside id="side" class="side hidden">
+  <div class="side-head">
+    <div class="appname">PS5 Space Explorer <span class="ver">__VERSION__</span></div>
+    <div class="console">
+      <span class="dot" id="connDot"></span>
+      <div class="console-txt">
+        <div id="connName" class="console-name"></div>
+        <div id="connAddr" class="console-addr"></div>
+      </div>
+      <button class="linkbtn" id="changeConnBtn">Cambia</button>
     </div>
-    <div id="discoverResult"></div>
+  </div>
+
+  <nav class="nav">
+    <button data-tab="overview" class="active">Panoramica</button>
+    <button data-tab="explore">File</button>
+    <button data-tab="games">Giochi <span id="gamesCount" class="count"></span></button>
+    <button data-tab="residues">Residui <span id="resCount" class="count"></span></button>
+  </nav>
+
+  <div class="side-sec">
+    <div class="side-label">Dischi</div>
+    <div id="sideDisks" class="side-disks"></div>
+  </div>
+
+  <div class="side-foot">
+    <div id="scanBox" class="scanbox hidden">
+      <div class="indet"><div></div></div>
+      <div id="scanText" class="scantext"></div>
+      <button id="cancelScanBtn" class="linkbtn">Annulla</button>
+    </div>
+    <div id="dataStatus" class="datastatus"></div>
+    <div class="foot-row">
+      <button id="rescanBtn" class="btn" title="Rilegge tutta la PS5 (F5)">Riscansiona</button>
+      <button id="settingsBtn" class="btn icon" title="Impostazioni" aria-label="Impostazioni"></button>
+      <button id="helpBtn" class="btn icon" title="Guida" aria-label="Guida"></button>
+    </div>
+  </div>
+</aside>
+
+<!-- Collegamento -->
+<section id="welcome" class="welcome hidden">
+  <div class="connect">
+    <h1>Collega la PS5</h1>
+    <p class="lead">Avvia il jailbreak (Relapse + onionHEN o etaHEN) e tieni PC e PS5 sulla stessa rete.
+      Premendo Collega l'app invia alla console il suo agente tramite la porta 9021.</p>
+
+    <div id="backBox"></div>
+
     <form id="connForm" class="connform" autocomplete="off">
-      <label>IP della PS5<input id="host" placeholder="es. 192.168.1.50" required inputmode="decimal"></label>
-      <label>Porta FTP <span class="muted">(facoltativa)</span><input id="port" type="number" min="1" max="65535" placeholder="auto"></label>
-      <label>Nome (facoltativo)<input id="pname" placeholder="es. PS5 salotto"></label>
-      <button type="submit" class="btn primary">Collega</button>
-      <button type="button" id="testBtn" class="btn ghost">Test compatibilità</button>
+      <label for="host">Indirizzo IP della PS5</label>
+      <div class="ip-row">
+        <input id="host" placeholder="192.168.1.50" required inputmode="decimal" spellcheck="false">
+        <button type="submit" class="btn primary">Collega</button>
+      </div>
+      <p class="hint">Sulla PS5: Impostazioni → Rete → Stato della connessione.
+        <button type="button" id="discoverBtn" class="linkbtn">Cerca automaticamente</button></p>
+      <div id="discoverResult"></div>
+
+      <details class="adv">
+        <summary>Opzioni avanzate</summary>
+        <div class="adv-grid">
+          <label>Porta FTP <span class="muted">(solo senza agente)</span>
+            <input id="port" type="number" min="1" max="65535" placeholder="automatica"></label>
+          <label>Nome della console
+            <input id="pname" placeholder="es. PS5 salotto"></label>
+        </div>
+        <button type="button" id="testBtn" class="btn">Test compatibilità</button>
+      </details>
     </form>
-    <p class="muted small">L'IP lo trovi sulla PS5 in <b>Impostazioni → Rete → Stato della connessione</b>.
-      La porta serve solo se usi un server FTP: lasciala vuota e l'app sceglie da sola.</p>
+
     <div id="savedProfiles"></div>
   </div>
 </section>
 
-<!-- App principale -->
-<section id="appMain" class="hidden">
-  <nav class="tabs">
-    <button data-tab="overview" class="active">📊 Panoramica</button>
-    <button data-tab="explore">📁 Esplora file</button>
-    <button data-tab="games">🎮 Giochi <span id="gamesCount" class="pill zero">0</span></button>
-    <button data-tab="residues">🧹 Residui <span id="resCount" class="pill zero">0</span></button>
-  </nav>
+<!-- App -->
+<section id="appMain" class="main hidden">
+  <div id="banner" class="banner hidden"></div>
 
   <!-- Panoramica -->
   <div id="tab-overview" class="tab">
-    <div id="overview"></div>
+    <header class="page-head"><h1>Panoramica</h1></header>
+    <div id="overview" class="page"></div>
   </div>
 
-  <!-- Esplora -->
+  <!-- File -->
   <div id="tab-explore" class="tab hidden">
     <div class="toolbar">
-      <button id="upBtn" class="btn ghost" title="Cartella superiore (Backspace)">↑ Su</button>
+      <button id="backBtn" class="btn icon" title="Indietro (Alt+←)" aria-label="Indietro"></button>
+      <button id="upBtn" class="btn icon" title="Cartella superiore (Backspace)" aria-label="Cartella superiore"></button>
       <div id="crumbs" class="crumbs"></div>
       <div class="spacer"></div>
-      <input id="filter" class="filter" placeholder="🔎 Filtra in questa cartella…">
-      <button id="refreshDirBtn" class="btn ghost" title="Rilegge dal vivo solo questa cartella">↻ Aggiorna cartella</button>
-      <div class="seg">
+      <div class="search"><span class="search-ico"></span><input id="filter" placeholder="Filtra" spellcheck="false"></div>
+      <button id="refreshDirBtn" class="btn icon" title="Rileggi questa cartella dalla PS5" aria-label="Rileggi cartella"></button>
+      <div class="seg" role="group" aria-label="Vista">
         <button id="viewList" class="active">Lista</button>
         <button id="viewMap">Mappa</button>
       </div>
     </div>
-    <div class="actions" id="actionsBar">
-      <span id="selInfo" class="muted">Seleziona uno o più elementi (clic, Ctrl+clic, Maiusc+clic) oppure tasto destro</span>
-      <button id="renameBtn" class="btn ghost" disabled>✏️ Rinomina</button>
-      <button id="moveBtn" class="btn ghost" disabled>📦 Sposta…</button>
-      <button id="deleteBtn" class="btn danger" disabled>🗑 Elimina…</button>
-      <span class="curinfo muted" id="curInfo"></span>
+    <div class="selbar" id="actionsBar">
+      <span id="selInfo"></span>
+      <span id="selActions" class="selactions hidden">
+        <button id="renameBtn" class="btn sm">Rinomina</button>
+        <button id="moveBtn" class="btn sm">Sposta…</button>
+        <button id="deleteBtn" class="btn sm danger">Elimina…</button>
+        <button id="clearSelBtn" class="linkbtn">Deseleziona</button>
+      </span>
     </div>
-    <main id="main">
+    <div id="main" class="filepane">
       <div id="listView">
         <table class="files">
+          <colgroup><col class="c-chk"><col><col class="c-size"><col class="c-bar"><col class="c-type"><col class="c-date"></colgroup>
           <thead>
             <tr>
-              <th class="c-chk"><input type="checkbox" id="chkAll" title="Seleziona tutto"></th>
+              <th><input type="checkbox" id="chkAll" title="Seleziona tutto" aria-label="Seleziona tutto"></th>
               <th data-sort="name">Nome</th>
-              <th data-sort="size" class="c-size">Dimensione</th>
-              <th data-sort="size" class="c-bar">Peso nella cartella</th>
-              <th data-sort="type" class="c-type">Tipo</th>
-              <th data-sort="mtime" class="c-date">Modificato</th>
+              <th data-sort="size" class="r">Dimensione</th>
+              <th data-sort="size">Quota</th>
+              <th data-sort="type">Tipo</th>
+              <th data-sort="mtime">Modificato</th>
             </tr>
           </thead>
           <tbody id="rows"></tbody>
@@ -109,21 +138,25 @@
         <div id="emptyMsg" class="empty hidden"></div>
       </div>
       <div id="mapView" class="hidden"><div id="treemap"></div></div>
-    </main>
+    </div>
   </div>
 
   <!-- Giochi -->
-  <div id="tab-games" class="tab hidden"><div id="games"></div></div>
+  <div id="tab-games" class="tab hidden">
+    <header class="page-head"><h1>Giochi</h1><span id="gamesSum" class="muted"></span></header>
+    <div id="games" class="page"></div>
+  </div>
 
   <!-- Residui -->
-  <div id="tab-residues" class="tab hidden"><div id="residues"></div></div>
+  <div id="tab-residues" class="tab hidden">
+    <header class="page-head"><h1>Residui</h1><span id="resSum" class="muted"></span></header>
+    <div id="residues" class="page"></div>
+  </div>
 </section>
 
-<!-- Menu contestuale -->
-<div id="ctxMenu" class="ctxmenu hidden"></div>
+<div id="ctxMenu" class="ctxmenu hidden" role="menu"></div>
 
-<!-- Modale generico -->
-<div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+<div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
   <div class="modal-box">
     <h2 id="modalTitle"></h2>
     <div id="modalBody"></div>
@@ -131,7 +164,7 @@
   </div>
 </div>
 
-<div id="toast" class="toast hidden"></div>
+<div id="toast" class="toast hidden" role="status"></div>
 <script src="/app.js"></script>
 </body>
 </html>

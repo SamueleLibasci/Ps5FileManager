@@ -3,9 +3,11 @@
 
 const TOKEN = document.querySelector('meta[name="token"]').content;
 const $ = (id) => document.getElementById(id);
+const AGENT_PORT = 9314;
 
 const st = {
   path: "/",
+  hist: [],              // cartelle visitate, per il tasto Indietro
   listing: null,
   sortKey: "size",
   sortAsc: false,
@@ -23,6 +25,27 @@ const st = {
   forceWelcome: false,
 };
 
+// ------------------------------------------------------------------ icone
+const ICONS = {
+  folder: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/>',
+  file: '<path d="M6.5 3h7.5l4.5 4.5V21h-12z"/><path d="M14 3v4.5h4.5"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  disc: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.5"/>',
+  package: '<path d="M3.5 7.5 12 3.5l8.5 4v9L12 20.5l-8.5-4z"/><path d="M3.5 7.5 12 11.5l8.5-4M12 11.5v9"/>',
+  back: '<path d="M14.5 5.5 8 12l6.5 6.5"/>',
+  up: '<path d="M12 19V5.5M6 11.5l6-6 6 6"/>',
+  refresh: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4.5H15"/>',
+  search: '<circle cx="11" cy="11" r="6"/><path d="m19.5 19.5-4.2-4.2"/>',
+  settings: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  help: '<circle cx="12" cy="12" r="8.5"/><path d="M9.7 9.6a2.4 2.4 0 0 1 4.7.6c0 1.6-2.4 2-2.4 3.6"/><path d="M12 16.8v.01"/>',
+  lock: '<rect x="5.5" y="10.5" width="13" height="9.5" rx="1.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
+  overview: '<rect x="4" y="4" width="7" height="7" rx="1.2"/><rect x="13" y="4" width="7" height="7" rx="1.2"/><rect x="4" y="13" width="7" height="7" rx="1.2"/><rect x="13" y="13" width="7" height="7" rx="1.2"/>',
+  games: '<path d="M7.5 7.5h9a4.5 4.5 0 0 1 4.5 4.5v1.3a3.2 3.2 0 0 1-5.8 1.9L14.5 14h-5l-.7 1.2A3.2 3.2 0 0 1 3 13.3V12a4.5 4.5 0 0 1 4.5-4.5z"/><path d="M8.5 10.5v3M7 12h3M15.5 11.5h.01M17.5 13h.01"/>',
+  copies: '<rect x="8.5" y="8.5" width="11.5" height="11.5" rx="1.5"/><path d="M15.5 8.5V5.5A1.5 1.5 0 0 0 14 4H5.5A1.5 1.5 0 0 0 4 5.5V14a1.5 1.5 0 0 0 1.5 1.5h3"/>',
+};
+const icon = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ""}</svg>`;
+function setIcon(id, name, label) { $(id).innerHTML = icon(name) + (label ? `<span>${label}</span>` : ""); }
+
 // ------------------------------------------------------------------ utilità
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -32,20 +55,19 @@ function fmtSize(b) {
   const u = ["B", "KB", "MB", "GB", "TB"];
   let i = 0, v = b;
   while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
-  return (i === 0 ? v : v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2)) + " " + u[i];
+  return (i === 0 ? v : v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2)).toString().replace(".", ",") + " " + u[i];
 }
 function fmtNum(n) { return (n ?? 0).toLocaleString("it-IT"); }
 function fmtDate(ts) {
   if (!ts) return "—";
   const d = new Date(ts * 1000);
-  return d.toLocaleDateString("it-IT") + " " + d.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit", year: "numeric" }) + " " +
+    d.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
 }
-function fmtAgo(ts) {
-  const s = Math.max(0, Date.now() / 1000 - ts);
-  if (s < 60) return "pochi secondi fa";
-  if (s < 3600) return Math.round(s / 60) + " min fa";
-  if (s < 86400) return Math.round(s / 3600) + " ore fa";
-  return Math.round(s / 86400) + " giorni fa";
+function fmtTime(ts) {
+  const d = new Date(ts * 1000);
+  const today = new Date().toDateString() === d.toDateString();
+  return (today ? "oggi" : d.toLocaleDateString("it-IT")) + " alle " + d.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
 }
 const EXT_NAMES = { pkg: "Pacchetto PKG", ffpkg: "Immagine gioco", exfat: "Immagine gioco", ffpfs: "Immagine gioco",
   ffpfsc: "Immagine gioco", "ava-part": "Download parziale", part: "Download parziale", elf: "Payload ELF",
@@ -58,21 +80,29 @@ function typeOf(c) {
   if (!m) return "File";
   return EXT_NAMES[m[1].toLowerCase()] || "File " + m[1].toUpperCase();
 }
+function iconOf(c) {
+  if (c.is_link) return "link";
+  if (c.is_dir) return "folder";
+  if (/\.(ffpkg|exfat|ffpfs|ffpfsc)$/i.test(c.name)) return "disc";
+  if (/\.(pkg|zip|rar|7z)$/i.test(c.name)) return "package";
+  return "file";
+}
 function parentOf(p) { if (p === "/") return "/"; const i = p.lastIndexOf("/"); return i <= 0 ? "/" : p.slice(0, i); }
 function baseName(p) { return p === "/" ? "/" : p.slice(p.lastIndexOf("/") + 1); }
 function isRealAlias(a) { return a && a.startsWith("/"); }
+function plural(n, one, many) { return `${fmtNum(n)} ${n === 1 ? one : many}`; }
 
 async function api(method, url, body) {
   const opt = { method, headers: { "X-Token": TOKEN } };
   if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
   let r;
   try { r = await fetch(url, opt); } catch (e) {
-    throw new Error("L'app sul PC non risponde: è ancora aperta la finestra nera (console)? Riavviala e ricarica la pagina.");
+    throw new Error("L'app sul PC non risponde. Controlla che la finestra della console sia ancora aperta, poi ricarica la pagina.");
   }
   let data;
   try { data = await r.json(); } catch { data = { error: "Risposta non valida dal server locale" }; }
   if (r.status === 403 && /Token/.test(data.error || "")) {
-    toast("La pagina è scaduta (l'app è stata riavviata): ricarico…", true);
+    toast("L'app è stata riavviata: ricarico la pagina…", true);
     setTimeout(() => location.reload(), 1200);
   }
   if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
@@ -87,10 +117,10 @@ function toast(msg, isErr) {
   t.textContent = msg;
   t.className = "toast" + (isErr ? " err" : "");
   clearTimeout(toastT);
-  toastT = setTimeout(() => t.classList.add("hidden"), isErr ? 8000 : 3500);
+  toastT = setTimeout(() => t.classList.add("hidden"), isErr ? 8000 : 3200);
 }
 
-// ------------------------------------------------------------------ modale
+// ------------------------------------------------------------------ finestre
 function modal(title, bodyHtml, actions) {
   $("modalTitle").textContent = title;
   $("modalBody").innerHTML = bodyHtml;
@@ -98,7 +128,7 @@ function modal(title, bodyHtml, actions) {
   box.innerHTML = "";
   (actions === undefined ? [{ label: "Chiudi", cls: "primary" }] : actions).forEach((a) => {
     const b = document.createElement("button");
-    b.className = "btn " + (a.cls || "ghost");
+    b.className = "btn " + (a.cls || "");
     b.textContent = a.label;
     b.onclick = async () => {
       if (a.onClick) {
@@ -117,6 +147,7 @@ function modal(title, bodyHtml, actions) {
 }
 function closeModal() { $("modal").classList.add("hidden"); $("modalBody").innerHTML = ""; delete $("modal").dataset.locked; }
 $("modal").addEventListener("mousedown", (e) => { if (e.target === $("modal") && !$("modal").dataset.locked) closeModal(); });
+const WAIT = `<div class="progress indet"><div></div></div>`;
 
 // ------------------------------------------------------------------ stato generale
 async function refreshState() {
@@ -131,7 +162,7 @@ async function refreshState() {
       await refreshTab(true);
     }
   } catch (e) {
-    $("dataStatus").innerHTML = `<span class="stale">${esc(e.message)}</span>`;
+    $("dataStatus").innerHTML = `<span class="warn">${esc(e.message)}</span>`;
   } finally {
     clearTimeout(st.pollTimer);
     const scanning = st.state?.session?.scan?.state === "running";
@@ -139,109 +170,130 @@ async function refreshState() {
   }
 }
 
+function isAgent(prof) { return prof && +prof.port === AGENT_PORT; }
+
 function renderState() {
   const s = st.state;
   const sess = s.session;
   const showWelcome = !sess || st.forceWelcome;
   $("welcome").classList.toggle("hidden", !showWelcome);
   $("appMain").classList.toggle("hidden", showWelcome);
-  $("rescanBtn").classList.toggle("hidden", !sess);
-  $("connChip").classList.toggle("hidden", !sess);
+  $("side").classList.toggle("hidden", showWelcome);
   renderProfiles();
-  if (!sess) {
-    $("dataStatus").textContent = "";
-    $("scanBar").classList.add("hidden");
-    $("cancelScanBtn").classList.add("hidden");
-    $("banner").classList.add("hidden");
-    return;
-  }
+  if (!sess) return;
+
   const sc = sess.scan;
   const running = sc && sc.state === "running";
   const failed = sc && sc.state === "failed";
-  $("connName").textContent = `${sess.profile.name} · ${sess.profile.host}` +
-    (sess.profile.port === 9314 ? " · agente" : `:${sess.profile.port} (FTP)`);
+  const prof = sess.profile;
+  $("connName").textContent = prof.name;
+  $("connAddr").textContent = prof.host + (isAgent(prof) ? " · agente" : ` · FTP ${prof.port}`);
   $("connDot").className = "dot " + (running ? "busy" : failed ? "off" : sc && sc.state === "done" ? "on" : "");
-  $("connDot").title = running ? "Scansione in corso" : failed ? "PS5 non raggiungibile" : "Collegata";
+  $("connDot").title = running ? "Lettura in corso" : failed ? "PS5 non raggiungibile" : "Collegata";
 
+  // stato dei dati (in basso nella barra laterale)
   let html = "";
   if (sess.scanned_at) {
-    html += `Dati del <b>${fmtDate(sess.scanned_at)}</b> <span class="muted">(${fmtAgo(sess.scanned_at)})</span>`;
-    if (sess.from_cache && !running) html += ` <span class="stale">· salvati</span>`;
-    if (sess.meta && sess.meta.partial) html += ` <span class="stale">· incompleti</span>`;
+    html += `Dati di ${fmtTime(sess.scanned_at)}`;
+    if (sess.meta && sess.meta.partial) html += ` · <span class="warn">incompleti</span>`;
+    else if (sess.from_cache && !running) html += ` · <span class="warn">salvati</span>`;
   } else if (!running) {
-    html += `<span class="stale">Nessun dato</span>`;
+    html += `<span class="warn">Nessun dato</span>`;
   }
-  if (sc && sc.state === "done" && sc.errors) html += `<br><a href="#" id="scanErrLink" class="muted">${fmtNum(sc.errors)} cartelle non leggibili (normale)</a>`;
+  if (sc && sc.state === "done" && sc.errors) html += `<br><button class="linkbtn" id="scanErrLink">${plural(sc.errors, "cartella non leggibile", "cartelle non leggibili")}</button>`;
   $("dataStatus").innerHTML = html;
   const el = $("scanErrLink");
-  if (el) el.onclick = (e) => { e.preventDefault(); showScanErrors(); };
+  if (el) el.onclick = showScanErrors;
+
+  $("scanBox").classList.toggle("hidden", !running);
+  $("rescanBtn").disabled = running;
+  if (running) {
+    const phase = sc.phase && sc.phase !== "scansione" ? ` (${sc.phase})` : "";
+    $("scanText").textContent = `Lettura${phase}: ${fmtNum(sc.files)} file · ${fmtSize(sc.bytes)}`;
+    $("scanText").title = sc.current || "";
+  }
 
   const banner = $("banner");
   if (failed) {
+    const where = sess.meta && sess.meta.partial ? "Vedi i dati letti fino all'interruzione."
+      : sess.scanned_at ? "Vedi i dati dell'ultima lettura riuscita." : "";
+    const fix = isAgent(prof)
+      ? "Controlla che la PS5 sia accesa e con il jailbreak attivo: l'agente viene reinviato da solo."
+      : "Controlla che la PS5 sia accesa e che il server FTP sia avviato.";
     banner.className = "banner";
-    banner.innerHTML = `<b>Non riesco a leggere la PS5:</b> ${esc(sc.fatal || "")}
-      ${sess.meta && sess.meta.partial ? "<br>Vedi i dati letti fino all'interruzione (le cartelle non lette sono segnate)." : sess.scanned_at ? "<br>Vedi i dati dell'ultima scansione riuscita." : ""}
-      <br><span class="muted">${sess.profile.port === 9314
-        ? "Controlla che la PS5 sia accesa e con il jailbreak attivo (Relapse + onionHEN): l'app reinvia da sola l'agente tramite la porta 9021. In alternativa invialo tu con ps5upload (ps5space/payload/ps5space-agent.elf)."
-        : "Controlla che la PS5 sia accesa, con il jailbreak attivo e il server FTP avviato (onionHEN → Toolbox → Plugins → FTP Server)."}</span>
-      <button class="btn primary" id="bRetry">Riprova</button><button class="btn ghost" id="bTest">Test compatibilità</button>`;
-    $("bRetry").onclick = () => $("rescanBtn").click();
-    $("bTest").onclick = () => runTest(sess.profile.host, sess.profile.port);
+    banner.innerHTML = `<div class="b-txt"><b>La PS5 non risponde.</b> ${esc(where)}
+      <span class="muted">${esc(fix)} Dettaglio: ${esc(sc.fatal || "")}</span></div>
+      <div class="b-act"><button class="btn" id="bTest">Test compatibilità</button><button class="btn primary" id="bRetry">Riprova</button></div>`;
+    $("bRetry").onclick = startScan;
+    $("bTest").onclick = () => runTest(prof.host, prof.port);
   } else if (sc && sc.state === "cancelled") {
     banner.className = "banner warn";
-    banner.innerHTML = `Scansione annullata: vedi i dati precedenti. <button class="btn ghost" id="bRetry">Riscansiona</button>`;
-    $("bRetry").onclick = () => $("rescanBtn").click();
+    banner.innerHTML = `<div class="b-txt">Lettura annullata: stai vedendo i dati precedenti.</div>
+      <div class="b-act"><button class="btn" id="bRetry">Riscansiona</button></div>`;
+    $("bRetry").onclick = startScan;
   } else {
     banner.className = "banner hidden";
   }
 
-  $("scanBar").classList.toggle("hidden", !running);
-  $("cancelScanBtn").classList.toggle("hidden", !running);
-  $("rescanBtn").textContent = running ? "Scansione…" : "⟳ Riscansiona";
-  $("rescanBtn").disabled = running;
-  if (running) {
-    const phase = sc.phase && sc.phase !== "scansione" ? ` [${sc.phase}]` : "";
-    $("scanText").textContent = `Scansione in corso${phase}… ${fmtNum(sc.files)} file · ${fmtNum(sc.dirs)} cartelle · ${fmtSize(sc.bytes)} · ${sc.workers} connessioni · ${sc.current}`;
-  }
   const n = sess.residues || 0;
-  $("resCount").textContent = n;
-  $("resCount").className = "pill" + (n ? "" : " zero");
-  $("gamesCount").textContent = sess.games_count || 0;
+  $("resCount").textContent = n || "";
+  $("resCount").className = "count" + (n ? " alert" : "");
+  $("gamesCount").textContent = sess.games_count || "";
+  renderSideDisks(sess);
   if (st.tab === "overview" && !running) renderOverview();
+}
+
+function diskMeter(d, cls) {
+  if (!d.total) return "";
+  const used = d.total - (d.free ?? 0);
+  const filesPct = Math.min(100, (d.size / d.total) * 100);
+  const otherPct = Math.max(0, Math.min(100 - filesPct, ((used - d.size) / d.total) * 100));
+  return `<div class="meter ${cls || ""}"><div class="m-files" style="width:${filesPct}%"></div><div class="m-other" style="width:${otherPct}%"></div></div>`;
+}
+function renderSideDisks(sess) {
+  const list = sess.summary?.storages || [];
+  const box = $("sideDisks");
+  if (!list.length) { box.innerHTML = `<div class="side-empty">${sess.has_data ? "Nessun disco" : "In attesa della prima lettura"}</div>`; return; }
+  box.innerHTML = list.map((d, i) => `<button data-disk="${i}" title="${esc(d.path)}">
+      <div class="sd-top"><span class="sd-name">${esc(d.label)}</span>
+      <span class="sd-free">${d.total ? fmtSize(d.free) + " liberi" : fmtSize(d.size)}</span></div>
+      ${d.total ? diskMeter(d) : ""}</button>`).join("");
+  box.querySelectorAll("[data-disk]").forEach((b) => (b.onclick = () => { setTab("explore"); navigate(list[+b.dataset.disk].path); }));
 }
 
 function renderProfiles() {
   const profs = st.state?.profiles || [];
-  $("savedProfiles").innerHTML = profs.length ? `<p class="muted small">Console salvate:</p><div class="profiles">` +
-    profs.map((p, i) => `<button class="btn ghost" data-prof="${i}">🎮 ${esc(p.name)} <span class="muted">(${esc(p.host)}:${p.port})</span></button>`).join("") + `</div>` : "";
-  if (st.forceWelcome && st.state?.session) {
-    $("savedProfiles").insertAdjacentHTML("afterbegin", `<p><button class="btn primary" id="backBtn">← Torna a ${esc(st.state.session.profile.name)}</button></p>`);
-    $("backBtn").onclick = () => { st.forceWelcome = false; renderState(); refreshTab(false); };
-  }
+  const sess = st.state?.session;
+  $("savedProfiles").innerHTML = profs.length ? `<p class="saved-label">Console salvate</p><div class="profiles">` +
+    profs.map((p, i) => `<button data-prof="${i}"><span class="f-main">${esc(p.name)}
+      <span class="sub">${esc(p.host)} · ${isAgent(p) ? "agente" : "FTP " + p.port}</span></span></button>`).join("") + `</div>` : "";
+  $("backBox").innerHTML = st.forceWelcome && sess ? `<button class="btn" id="backToSess">${icon("back")}Torna a ${esc(sess.profile.name)}</button>` : "";
+  if ($("backToSess")) $("backToSess").onclick = () => { st.forceWelcome = false; renderState(); refreshTab(false); };
   $("savedProfiles").querySelectorAll("[data-prof]").forEach((b) => (b.onclick = () => {
     const p = profs[+b.dataset.prof];
-    doConnect(p.host, p.port, p.name);
+    doConnect(p.host, isAgent(p) ? 0 : p.port, p.name);
   }));
   if (!$("host").value && profs[0] && document.activeElement !== $("host")) {
-    $("host").value = profs[0].host; $("port").value = profs[0].port; $("pname").value = profs[0].name;
+    $("host").value = profs[0].host;
+    $("port").value = isAgent(profs[0]) ? "" : profs[0].port;
+    $("pname").value = profs[0].name;
   }
 }
 
 // ------------------------------------------------------------------ collegamento
 async function doConnect(host, port, name) {
-  modal("Collegamento…", `<p>Contatto la PS5 (<b>${esc(host)}</b>): cerco l'agente e, se serve, lo invio alla console…</p><div class="progress"><div style="width:100%;opacity:.4"></div></div>`, []);
+  modal("Collegamento", `<p>Contatto la PS5 all'indirizzo <b>${esc(host)}</b> e, se serve, le invio l'agente.</p>${WAIT}`, []);
   $("modal").dataset.locked = "1";
   try {
     const s = await POST("/api/connect", { host, port: +port, name });
     closeModal();
-    st.state = s; st.seq = -1; st.path = "/"; st.forceWelcome = false; st.games = null; st.residues = null;
-    if (s.connect?.note) toast(s.connect.note);
-    else toast("Collegata! Lettura della PS5 in corso…");
+    st.state = s; st.seq = -1; st.path = "/"; st.hist = []; st.forceWelcome = false; st.games = null; st.residues = null;
+    toast(s.connect?.note || "Collegata. Lettura della PS5 in corso.");
     setTab("overview");
     refreshState();
   } catch (e) {
     closeModal();
-    modal("Collegamento non riuscito", `<div class="alert danger">${esc(e.message)}</div>`, [
+    modal("Collegamento non riuscito", `<div class="msg danger">${esc(e.message)}</div>`, [
       { label: "Test compatibilità", onClick: () => { runTest(host, port); return true; } },
       { label: "Chiudi", cls: "primary" },
     ]);
@@ -255,60 +307,64 @@ $("changeConnBtn").onclick = () => { st.forceWelcome = true; renderState(); };
 $("discoverBtn").onclick = async () => {
   const box = $("discoverResult");
   $("discoverBtn").disabled = true;
-  box.innerHTML = `<p class="muted">Cerco la PS5 nella tua rete (agente, caricatore payload o server FTP): qualche secondo…</p>`;
+  box.innerHTML = `<p class="hint">Cerco nella rete locale…</p>`;
   try {
     const r = await POST("/api/discover");
     if (!r.found.length) {
-      box.innerHTML = `<div class="alert warn">Nessuna PS5 trovata. Controlla che il jailbreak sia attivo
-        (Relapse + onionHEN) e che PC e PS5 siano sulla stessa rete, poi riprova o scrivi l'IP.</div>`;
+      box.innerHTML = `<div class="msg warn">Nessuna PS5 trovata. Controlla che il jailbreak sia attivo e che PC e PS5 siano sulla stessa rete, oppure scrivi l'indirizzo.</div>`;
     } else {
-      box.innerHTML = `<p>Trovati (clicca per collegarti):</p><div class="found">` + r.found.map((f, i) =>
-        `<button class="btn ${f.likely_ps5 ? "primary" : "ghost"}" data-f="${i}">🎮 ${esc(f.host)}:${f.port}<span class="sub">${esc(f.banner)}</span></button>`).join("") + `</div>`;
+      box.innerHTML = `<div class="found">` + r.found.map((f, i) =>
+        `<button type="button" data-f="${i}"><span class="f-main">${esc(f.host)}<span class="sub">${esc(f.banner)}</span></span>
+         <span class="muted">Collega</span></button>`).join("") + `</div>`;
       box.querySelectorAll("[data-f]").forEach((b) => (b.onclick = () => {
         const f = r.found[+b.dataset.f];
         $("host").value = f.host; $("port").value = f.kind === "ftp" ? f.port : "";
         doConnect(f.host, f.kind === "ftp" ? f.port : 0, $("pname").value.trim());
       }));
     }
-  } catch (e) { box.innerHTML = `<div class="alert danger">${esc(e.message)}</div>`; }
+  } catch (e) { box.innerHTML = `<div class="msg danger">${esc(e.message)}</div>`; }
   $("discoverBtn").disabled = false;
 };
 $("testBtn").onclick = () => {
   const host = $("host").value.trim();
-  if (!host) return toast("Scrivi prima l'IP della PS5", true);
+  if (!host) return toast("Scrivi prima l'indirizzo della PS5", true);
   runTest(host, +$("port").value || 0);
 };
 async function runTest(host, port) {
-  modal("Test compatibilità", `<p>Provo a collegarmi a <b>${esc(host)}:${esc(port)}</b> e a leggere le cartelle principali…</p><div class="progress"><div style="width:100%;opacity:.4"></div></div>`, []);
+  modal("Test compatibilità", `<p>Provo a collegarmi a <b>${esc(host)}</b> e a leggere le cartelle principali.</p>${WAIT}`, []);
   try {
     const r = await POST("/api/test", { host, port });
-    const rows = (r.checks || []).map((c) => `<tr><td>${c.ok ? "✅" : "⚠️"}</td><td><b>${esc(c.name)}</b></td><td class="mono">${esc(c.detail)}</td></tr>`).join("");
-    const head = r.ok ? `<div class="alert ok">La PS5 risponde ed è compatibile.</div>`
-      : `<div class="alert danger">${esc(r.error || "Test non riuscito")}</div>`;
+    const rows = (r.checks || []).map((c) => `<tr><td class="st ${c.ok ? "ok" : "ko"}">${c.ok ? "OK" : "No"}</td><td><b>${esc(c.name)}</b><br><span class="mono muted">${esc(c.detail)}</span></td></tr>`).join("");
+    const head = r.ok ? `<div class="msg ok">La PS5 risponde ed è compatibile.</div>` : `<div class="msg danger">${esc(r.error || "Test non riuscito")}</div>`;
     modal(r.ok ? "Test riuscito" : "Test non riuscito", `${head}<table class="checks">${rows}</table>
-      <p class="muted small">Se qualcosa non va, copia questo rapporto e invialo a chi ti aiuta:</p><pre class="report" id="reportTxt">${esc(r.report || "")}</pre>`, [
-      { label: "Copia rapporto", onClick: async () => { try { await navigator.clipboard.writeText(r.report || ""); toast("Rapporto copiato"); } catch { toast("Seleziona il testo e copia a mano", true); } return true; } },
+      <label class="fld">Rapporto da copiare se chiedi aiuto</label><pre class="report">${esc(r.report || "")}</pre>`, [
+      { label: "Copia rapporto", onClick: async () => { try { await navigator.clipboard.writeText(r.report || ""); toast("Rapporto copiato"); } catch { toast("Seleziona il testo e copialo a mano", true); } return true; } },
       ...(r.suggested_port ? [{ label: `Usa la porta ${r.suggested_port}`, cls: "primary", onClick: () => { $("port").value = r.suggested_port; doConnect(host, r.suggested_port, $("pname").value.trim()); return true; } }] : []),
-      { label: "Chiudi", cls: r.suggested_port ? "ghost" : "primary" },
+      { label: "Chiudi", cls: r.suggested_port ? "" : "primary" },
     ]);
-  } catch (e) { modal("Errore", `<div class="alert danger">${esc(e.message)}</div>`); }
+  } catch (e) { modal("Errore", `<div class="msg danger">${esc(e.message)}</div>`); }
 }
 
-$("rescanBtn").onclick = async () => { try { await POST("/api/scan", { action: "start" }); refreshState(); } catch (e) { toast(e.message, true); } };
+async function startScan() { try { await POST("/api/scan", { action: "start" }); refreshState(); } catch (e) { toast(e.message, true); } }
+$("rescanBtn").onclick = startScan;
 $("cancelScanBtn").onclick = async () => { await POST("/api/scan", { action: "cancel" }); refreshState(); };
 
-// ------------------------------------------------------------------ schede
-document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
+// ------------------------------------------------------------------ sezioni
+const NAV_ICONS = { overview: "overview", explore: "folder", games: "games", residues: "copies" };
+document.querySelectorAll(".nav button").forEach((b) => {
+  b.insertAdjacentHTML("afterbegin", icon(NAV_ICONS[b.dataset.tab]));
+  b.onclick = () => setTab(b.dataset.tab);
+});
 function setTab(t) {
   st.tab = t;
-  document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === t));
+  document.querySelectorAll(".nav button").forEach((b) => b.classList.toggle("active", b.dataset.tab === t));
   document.querySelectorAll(".tab").forEach((d) => d.classList.toggle("hidden", d.id !== "tab-" + t));
   refreshTab(false);
 }
 async function refreshTab(dataChanged) {
   if (!st.state?.session) return;
   if (st.tab === "explore") return loadListing(st.path, true);
-  if (st.tab === "overview") { await ensureGames(); await ensureResidues(); return renderOverview(); }
+  if (st.tab === "overview") { await ensureGames(dataChanged); await ensureResidues(dataChanged); return renderOverview(); }
   if (st.tab === "games") { await ensureGames(dataChanged); return renderGames(); }
   if (st.tab === "residues") { await ensureResidues(dataChanged); return renderResidues(); }
 }
@@ -320,6 +376,7 @@ async function ensureResidues(force) {
   if (st.residues && !force) return;
   try { st.residues = (await GET("/api/residues")).residues; } catch { st.residues = []; }
 }
+function goToPath(p) { setTab("explore"); st.highlight = p; navigate(parentOf(p), p); }
 
 // ------------------------------------------------------------------ panoramica
 function renderOverview() {
@@ -327,119 +384,105 @@ function renderOverview() {
   const box = $("overview");
   if (!sess) return;
   if (!sess.has_data) {
-    box.innerHTML = `<div class="card"><h3>Prima lettura della PS5 in corso…</h3>
-      <p class="muted">Sto elencando tutte le cartelle per calcolarne le dimensioni. La prima volta può richiedere qualche minuto;
-      le volte successive vedrai subito i dati salvati mentre l'app li aggiorna in background.</p></div>`;
+    box.innerHTML = `<p class="note">Prima lettura della PS5 in corso. Serve qualche minuto la prima volta;
+      dalle volte successive vedrai subito i dati salvati mentre l'app li aggiorna.</p>`;
     return;
   }
-  const sm = sess.summary || {};
-  let html = `<div class="disks">`;
-  (sm.storages || []).forEach((d) => {
-    const total = d.total || 0, free = d.free;
-    let bar = "", line = "";
-    if (total) {
-      const used = total - (free ?? 0);
-      const scanPct = Math.min(100, (d.size / total) * 100);
-      const otherPct = Math.max(0, Math.min(100 - scanPct, ((used - d.size) / total) * 100));
-      bar = `<div class="usage" title="Blu: file trovati nella scansione · Grigio: sistema/altro"><div class="u-scan" style="width:${scanPct}%"></div><div class="u-other" style="width:${otherPct}%"></div></div>`;
-      line = `<b>${fmtSize(free)}</b> liberi su ${fmtSize(total)}`;
-    } else {
-      line = `<span class="muted">Spazio libero non disponibile via FTP: collegati con l'agente per vederlo</span>`;
-    }
-    html += `<div class="card disk"><h3>💽 ${esc(d.label)}</h3><div class="big">${fmtSize(d.size)}</div>
-      <span class="muted">occupati dai file · ${fmtNum(d.files)} file</span>${bar}<div>${line}</div>
-      <p><button class="btn ghost" data-go="${esc(d.path)}">Esplora</button></p></div>`;
-  });
-  html += `</div>`;
+  const disks = sess.summary?.storages || [];
+  const anyFree = disks.some((d) => d.total);
+  let html = `<div class="section"><h2>Dischi</h2><div class="card"><table class="tbl">
+    <tr><th>Disco</th><th>Occupazione</th><th class="r">Libero</th><th class="r">Totale</th><th class="r">Letti dall'app</th></tr>` +
+    disks.map((d, i) => `<tr class="click disk-row" data-go="${i}">
+      <td><b>${esc(d.label)}</b><span class="sub mono">${esc(d.path)}</span></td>
+      <td>${d.total ? diskMeter(d, "lg") : `<span class="muted">Spazio libero visibile solo con l'agente</span>`}</td>
+      <td class="r"><b>${d.total ? fmtSize(d.free) : "—"}</b></td>
+      <td class="r">${d.total ? fmtSize(d.total) : "—"}</td>
+      <td class="r">${fmtSize(d.size)}<span class="sub">${fmtNum(d.files)} file</span></td></tr>`).join("") +
+    `</table></div>` +
+    (anyFree ? `<div class="legend"><span><i style="background:var(--bar)"></i>File letti dall'app</span><span><i style="background:var(--bar-other)"></i>Sistema e altro</span><span><i style="background:var(--track)"></i>Libero</span></div>` : "") +
+    `</div>`;
+
+  const games = (st.games || []).slice(0, 6);
   const res = (st.residues || []).filter((r) => r.reclaimable);
   const resSize = res.reduce((a, r) => a + r.size, 0);
-  if (res.length) {
-    html += `<div class="callout"><div><div class="big">Puoi liberare fino a ${fmtSize(resSize)}</div>
-      <span>${res.length} possibili residui o doppioni di giochi già installati. Controllali prima di cancellare.</span></div>
-      <div class="spacer"></div><button class="btn primary" id="goRes">Vedi i residui</button></div>`;
-  } else {
-    html += `<div class="callout ok"><div><b>Nessun residuo trovato.</b> <span class="muted">Nessun doppione di giochi installati nelle cartelle homebrew.</span></div></div>`;
-  }
-  const games = (st.games || []).slice(0, 8);
-  html += `<div class="grid2"><div class="card"><h3>🎮 Giochi più pesanti</h3>`;
-  html += games.length ? `<table class="mini">${games.map((g, i) => `<tr class="click" data-g="${i}"><td><span class="gname">${esc(g.name || g.title_id)}</span><span class="sub">${esc(g.title_id)} · ${esc(g.storage)}</span></td><td style="text-align:right"><b>${fmtSize(g.total)}</b></td></tr>`).join("")}</table>
-    <p><button class="btn ghost" id="goGames">Tutti i giochi</button></p>` : `<p class="muted">Nessun gioco trovato in /user/app.</p>`;
-  html += `</div><div class="card"><h3>ℹ️ Come leggere i numeri</h3><ul class="muted small">
-    <li>Le dimensioni delle cartelle sono calcolate sommando tutti i file al loro interno.</li>
-    <li>Mount e collegamenti (es. <span class="mono">/data</span> → <span class="mono">/user/data</span>, i mount di ShadowMount) non sono contati due volte.</li>
-    <li>I dati vengono salvati: alla prossima apertura li vedi subito mentre l'app li aggiorna da sola.</li>
-    <li>Prima di ogni eliminazione l'app ricontrolla la PS5 dal vivo: non agisce mai su dati vecchi.</li></ul></div></div>`;
+  html += `<div class="grid2"><div class="section"><h2>Giochi più grandi ${st.games?.length ? `<button class="linkbtn" id="goGames">Tutti (${st.games.length})</button>` : ""}</h2>`;
+  html += games.length ? `<div class="card"><table class="tbl compact">${games.map((g, i) => `<tr class="click" data-g="${i}">
+      <td>${esc(g.name || g.title_id)}<span class="sub">${esc(g.title_id)} · ${esc(storageName(g))}</span></td>
+      <td class="r"><b>${fmtSize(g.total)}</b></td></tr>`).join("")}</table></div>` : `<p class="muted">Nessun gioco trovato.</p>`;
+  html += `</div><div class="section"><h2>Spazio recuperabile ${res.length ? `<button class="linkbtn" id="goRes">Vedi tutti</button>` : ""}</h2>`;
+  html += res.length ? `<div class="card"><table class="tbl compact">
+      <tr><td colspan="2"><b>${fmtSize(resSize)}</b> <span class="muted">in ${plural(res.length, "possibile residuo", "possibili residui")} di giochi già installati</span></td></tr>
+      ${res.slice(0, 5).map((r) => `<tr class="click" data-res="${esc(r.path)}"><td>${esc(r.game || r.title_ids.join(", "))}<span class="sub mono">${esc(r.path)}</span></td><td class="r">${fmtSize(r.size)}</td></tr>`).join("")}
+    </table></div>` : `<p class="muted">Nessun residuo: non ci sono copie di giochi già installati nelle cartelle di installazione.</p>`;
+  html += `</div></div>`;
   box.innerHTML = html;
-  box.querySelectorAll("[data-go]").forEach((b) => (b.onclick = () => { setTab("explore"); navigate(b.dataset.go); }));
+  box.querySelectorAll("[data-go]").forEach((tr) => (tr.onclick = () => { setTab("explore"); navigate(disks[+tr.dataset.go].path); }));
   box.querySelectorAll("[data-g]").forEach((tr) => (tr.onclick = () => showGame(games[+tr.dataset.g])));
-  const gr = $("goRes"); if (gr) gr.onclick = () => setTab("residues");
-  const gg = $("goGames"); if (gg) gg.onclick = () => setTab("games");
+  box.querySelectorAll("[data-res]").forEach((tr) => (tr.onclick = () => goToPath(tr.dataset.res)));
+  if ($("goRes")) $("goRes").onclick = () => setTab("residues");
+  if ($("goGames")) $("goGames").onclick = () => setTab("games");
 }
+function storageName(g) { return String(g.storage || "").replace(/ \(ShadowMount\)$/, ""); }
 
 // ------------------------------------------------------------------ giochi
 function renderGames() {
   const games = st.games || [];
   const box = $("games");
-  if (!games.length) { box.innerHTML = `<div class="card"><p class="muted">Nessun gioco trovato in /user/app (o scansione non ancora terminata).</p></div>`; return; }
   const tot = games.reduce((a, g) => a + g.total, 0);
-  box.innerHTML = `<p class="muted">${games.length} giochi/app · ${fmtSize(tot)} in totale. Clicca un gioco per vedere dove sono i suoi file.</p>
-    <table class="files"><thead><tr><th>Gioco</th><th>Dove</th><th class="c-size">Gioco</th><th class="c-size">Patch/DLC</th><th class="c-size">Totale</th></tr></thead><tbody>` +
-    games.map((g, i) => `<tr class="dir" data-g="${i}" style="cursor:pointer"><td class="name"><span class="nm">${esc(g.name || g.title_id)}</span>
-      <span class="sub">${esc(g.title_id)}${g.residues ? ` · <span class="badge b-res">${g.residues} residui</span>` : ""}</span></td>
-      <td>${esc(g.storage)}${g.mode === "ShadowMount" ? ` <span class="badge b-sm">ShadowMount</span>` : ""}</td>
-      <td class="size">${fmtSize(g.app_size + (g.data_size || 0))}</td><td class="size">${fmtSize((g.patch_size || 0) + (g.addcont_size || 0))}</td>
-      <td class="size"><b>${fmtSize(g.total)}</b></td></tr>`).join("") + `</tbody></table>`;
+  $("gamesSum").textContent = games.length ? `${plural(games.length, "titolo", "titoli")} · ${fmtSize(tot)}` : "";
+  if (!games.length) { box.innerHTML = `<p class="muted">Nessun gioco trovato in /user/app, oppure la prima lettura non è ancora finita.</p>`; return; }
+  box.innerHTML = `<div class="section" style="max-width:none"><div class="card"><table class="tbl">
+    <tr><th>Gioco</th><th>Disco</th><th class="r">Gioco</th><th class="r">Patch e DLC</th><th class="r">Totale</th></tr>` +
+    games.map((g, i) => `<tr class="click" data-g="${i}">
+      <td><b>${esc(g.name || g.title_id)}</b>${g.residues ? `<span class="tag warn">${plural(g.residues, "residuo", "residui")}</span>` : ""}<span class="sub">${esc(g.title_id)}</span></td>
+      <td>${esc(storageName(g))}${g.mode === "ShadowMount" ? `<span class="tag sm">ShadowMount</span>` : ""}</td>
+      <td class="r">${fmtSize(g.app_size + (g.data_size || 0))}</td>
+      <td class="r">${(g.patch_size || 0) + (g.addcont_size || 0) ? fmtSize((g.patch_size || 0) + (g.addcont_size || 0)) : `<span class="muted">—</span>`}</td>
+      <td class="r"><b>${fmtSize(g.total)}</b></td></tr>`).join("") + `</table></div></div>`;
   box.querySelectorAll("[data-g]").forEach((tr) => (tr.onclick = () => showGame(games[+tr.dataset.g])));
 }
 function showGame(g) {
-  const rows = [[g.app_path, "Cartella in /user/app", g.app_size]];
+  const rows = [[g.app_path, "Cartella del gioco", g.app_size]];
   if (g.data_path) rows.push([g.data_path, "Dati del gioco (sorgente ShadowMount)", g.data_size]);
   (g.mount_images || []).forEach((p) => { if (p !== g.data_path) rows.push([p, "Immagine montata", null]); });
   if (g.patch_size) rows.push([g.app_path.replace("/app/", "/patch/"), "Patch", g.patch_size]);
   if (g.addcont_size) rows.push([g.app_path.replace("/app/", "/addcont/"), "DLC", g.addcont_size]);
-  modal(g.name || g.title_id, `<p class="muted">${esc(g.title_id)} · ${esc(g.storage)} · modalità: ${esc(g.mode)}</p>
-    ${g.mode === "ShadowMount" ? `<div class="alert info">Questo gioco è montato da ShadowMount: i dati veri sono nella cartella/immagine sorgente. Non cancellarla se vuoi continuare a giocare.</div>` : ""}
-    <table class="items">${rows.map((r, i) => `<tr><td>${esc(r[1])}<span class="sub mono">${esc(r[0])}</span></td><td class="r">${r[2] != null ? fmtSize(r[2]) : ""}</td>
-    <td><button class="btn ghost" data-open="${i}">Apri</button></td></tr>`).join("")}</table>`);
-  $("modalBody").querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => {
-    const p = rows[+b.dataset.open][0];
-    closeModal(); setTab("explore"); st.highlight = p; navigate(parentOf(p), p);
-  }));
+  modal(g.name || g.title_id, `<p class="muted" style="margin-top:-6px">${esc(g.title_id)} · ${esc(storageName(g))} · ${fmtSize(g.total)}</p>
+    ${g.mode === "ShadowMount" ? `<div class="msg info">Montato da ShadowMount: i dati veri sono nella cartella o immagine sorgente. Non eliminarla se vuoi continuare a giocare.</div>` : ""}
+    <table class="tbl compact">${rows.map((r, i) => `<tr><td>${esc(r[1])}<span class="sub mono">${esc(r[0])}</span></td>
+      <td class="r">${r[2] != null ? fmtSize(r[2]) : ""}</td><td class="r"><button class="btn sm" data-open="${i}">Mostra</button></td></tr>`).join("")}</table>`);
+  $("modalBody").querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => { closeModal(); goToPath(rows[+b.dataset.open][0]); }));
 }
 
 // ------------------------------------------------------------------ residui
+const RES_KIND = { duplicate: "Doppione", installer: "File di installazione", mounted: "Gioco montato" };
 function renderResidues() {
   const list = st.residues || [];
   const box = $("residues");
   const rec = list.filter((f) => f.reclaimable);
   const mounted = list.filter((f) => f.kind === "mounted");
   const check = list.filter((f) => !f.reclaimable && f.kind !== "mounted");
-  let html = `<p class="muted">Confronto i title ID (PPSA/CUSA/…) dei giochi installati in <span class="mono">/user/app</span> con il contenuto di
-    <span class="mono">/data/homebrew</span>, <span class="mono">/data/etaHEN/games</span>, <span class="mono">/mnt/usbX/homebrew</span>, ecc.
-    <b>L'app non cancella mai nulla da sola</b>: qui trovi solo segnalazioni.</p>`;
-  if (!rec.length) html += `<div class="callout ok"><b>Nessun residuo da eliminare.</b></div>`;
-  else html += `<div class="callout"><div><div class="big">${rec.length} possibili residui · ${fmtSize(rec.reduce((a, f) => a + f.size, 0))}</div>
-    <span>Consiglio: prima rinominali in _OLD, riavvia la PS5 e prova il gioco. Se funziona, eliminali.</span></div></div>`;
-  const card = (f, i) => `<div class="res-card k-${f.kind}">
-      <h3>${f.reclaimable ? "⚠️" : "✅"} ${esc(f.title)}</h3>
-      <div><b>${esc(f.game || f.title_ids.join(", "))}</b> <span class="muted">${esc(f.title_ids.join(", "))}</span></div>
-      <div class="mono">${esc(f.path)} — <b>${fmtSize(f.size)}</b></div>
-      <div class="muted small">Installato in: ${f.installed.map((x) => `<span class="mono">${esc(x.path)}</span> (${fmtSize(x.size)})`).join(", ") || "—"}</div>
-      <p>${esc(f.detail)}</p>
-      ${f.hint ? `<p class="muted small">💡 ${esc(f.hint)}</p>` : ""}
-      <div class="row">
-        <button class="btn ghost" data-go="${i}">Mostra nella lista</button>
-        ${f.reclaimable ? `<button class="btn ghost" data-ren="${i}">✏️ Rinomina in _OLD (test sicuro)</button>
-        <button class="btn danger" data-del="${i}">🗑 Elimina…</button>` : ""}
-      </div></div>`;
-  html += rec.map((f) => card(f, list.indexOf(f))).join("");
-  if (check.length) html += `<h3>Da verificare (scansione incompleta)</h3>` + check.map((f) => card(f, list.indexOf(f))).join("");
-  if (mounted.length) html += `<h3>Giochi montati (non sono residui, non toccarli)</h3>` + mounted.map((f) => card(f, list.indexOf(f))).join("");
+  $("resSum").textContent = rec.length ? `${plural(rec.length, "elemento", "elementi")} · ${fmtSize(rec.reduce((a, f) => a + f.size, 0))}` : "";
+  let html = `<p class="note">Copie di giochi già installati trovate nelle cartelle di installazione (homebrew, etaHEN, USB).
+    L'app non elimina nulla da sola. Per andare sul sicuro, rinomina prima la copia in <span class="mono">_OLD</span>,
+    riavvia la PS5 e prova il gioco: se parte, puoi eliminarla.</p>`;
+  const item = (f) => {
+    const i = list.indexOf(f);
+    return `<div class="res">
+      <div class="res-title">${esc(f.game || f.title_ids.join(", "))}<span class="muted">${esc(f.title_ids.join(", "))} · ${esc(RES_KIND[f.kind] || f.title)}</span></div>
+      <div class="res-size">${fmtSize(f.size)}</div>
+      <div class="res-path mono">${esc(f.path)}</div>
+      <div class="res-meta">${esc(f.detail)}${f.installed.length ? ` Installato in ${f.installed.map((x) => `<span class="mono">${esc(x.path)}</span> (${fmtSize(x.size)})`).join(", ")}.` : ""}</div>
+      <div class="res-act"><button class="btn sm" data-go="${i}">Mostra nei file</button>
+        ${f.reclaimable ? `<button class="btn sm" data-ren="${i}">Rinomina in _OLD</button><button class="btn sm danger" data-del="${i}">Elimina…</button>` : ""}</div>
+    </div>`;
+  };
+  html += rec.length ? `<div class="section"><div class="card">${rec.map(item).join("")}</div></div>`
+    : `<div class="section"><p class="muted">Nessun residuo da eliminare.</p></div>`;
+  if (check.length) html += `<div class="section"><h2>Da verificare (lettura incompleta)</h2><div class="card">${check.map(item).join("")}</div></div>`;
+  if (mounted.length) html += `<div class="section"><h2>Giochi montati da ShadowMount: non sono residui</h2><div class="card">${mounted.map(item).join("")}</div></div>`;
   box.innerHTML = html;
-  box.querySelectorAll("[data-go]").forEach((b) => (b.onclick = () => {
-    const f = list[+b.dataset.go];
-    setTab("explore"); st.highlight = f.path; navigate(parentOf(f.path), f.path);
-  }));
+  box.querySelectorAll("[data-go]").forEach((b) => (b.onclick = () => goToPath(list[+b.dataset.go].path)));
   box.querySelectorAll("[data-ren]").forEach((b) => (b.onclick = () => {
     const f = list[+b.dataset.ren];
     startAction("rename", [f.path], oldName(f.name, f.is_dir));
@@ -451,7 +494,7 @@ function oldName(n, isDir) {
   return dot > 0 ? n.slice(0, dot) + "_OLD" + n.slice(dot) : n + "_OLD";
 }
 
-// ------------------------------------------------------------------ esplora: listing
+// ------------------------------------------------------------------ file: elenco
 async function loadListing(path, keepSel, selectPath) {
   if (!st.state?.session) return;
   try {
@@ -473,17 +516,23 @@ async function loadListing(path, keepSel, selectPath) {
     if (st.view === "map") renderTreemap();
   } catch (e) { toast(e.message, true); }
 }
-function navigate(path, selectPath) { if (!selectPath) st.highlight = null; loadListing(path, false, selectPath); }
+function navigate(path, selectPath, fromHistory) {
+  if (!fromHistory && path !== st.path) { st.hist.push(st.path); if (st.hist.length > 100) st.hist.shift(); }
+  if (!selectPath) st.highlight = null;
+  loadListing(path, false, selectPath);
+}
+function goBack() { if (st.hist.length) navigate(st.hist.pop(), null, true); }
 
 function renderCrumbs() {
   const p = st.path;
   const parts = p === "/" ? [] : p.slice(1).split("/");
   let html = `<a data-p="/">PS5</a>`;
   let acc = "";
-  parts.forEach((x) => { acc += "/" + x; html += `<span class="sep">›</span><a data-p="${esc(acc)}">${esc(x)}</a>`; });
+  parts.forEach((x) => { acc += "/" + x; html += `<span class="sep">/</span><a data-p="${esc(acc)}">${esc(x)}</a>`; });
   $("crumbs").innerHTML = html;
   $("crumbs").querySelectorAll("a").forEach((a) => (a.onclick = () => navigate(a.dataset.p)));
   $("upBtn").disabled = p === "/";
+  $("backBtn").disabled = !st.hist.length;
 }
 
 function sortedChildren() {
@@ -502,18 +551,18 @@ function sortedChildren() {
   return kids;
 }
 
-function badgesFor(c) {
+function tagsFor(c) {
   let b = "";
-  if (c.mount_of) b += `<span class="badge b-sm" title="Questo gioco gira da qui grazie a ShadowMount: non cancellarlo">🎮 in uso (ShadowMount)</span>`;
+  if (c.mount_of) b += `<span class="tag sm" title="Questo gioco gira da qui grazie a ShadowMount: non eliminarlo">in uso · ShadowMount</span>`;
   else if (c.residue) b += c.residue.kind === "mounted"
-    ? `<span class="badge b-mount" title="${esc(c.residue.title)}">gioco montato</span>`
-    : `<span class="badge b-res" title="${esc(c.residue.title)}">⚠ possibile residuo</span>`;
-  if (c.contains_residues) b += `<span class="badge b-cont">contiene ${c.contains_residues} residui</span>`;
-  if (c.err) b += `<span class="badge b-err" title="${esc(c.err)}">non leggibile</span>`;
-  if (c.excluded) b += `<span class="badge b-exc" title="Non scansionata: è un mount o una cartella di sistema virtuale">non scansionata</span>`;
-  if (c.alias_of === "(mount)") b += `<span class="badge b-mirror" title="Mount dei dati di un gioco: già contato altrove">mount (già contato)</span>`;
-  else if (isRealAlias(c.alias_of)) b += `<span class="badge b-alias" title="Porta a ${esc(c.alias_of)}: già contato lì">→ ${esc(c.alias_of)}</span>`;
-  if (c.protection === "blocked") b += `<span class="badge b-lock" title="Cartella di sistema protetta">🔒</span>`;
+    ? `<span class="tag sm" title="${esc(c.residue.title)}">gioco montato</span>`
+    : `<span class="tag warn" title="${esc(c.residue.title)}">possibile residuo</span>`;
+  if (c.contains_residues) b += `<span class="tag warn">${plural(c.contains_residues, "residuo", "residui")} dentro</span>`;
+  if (c.err) b += `<span class="tag danger" title="${esc(c.err)}">non leggibile</span>`;
+  if (c.excluded) b += `<span class="tag" title="Mount o cartella di sistema virtuale: non viene letta">non letta</span>`;
+  if (c.alias_of === "(mount)") b += `<span class="tag" title="Mount dei dati di un gioco: già contato altrove">mount</span>`;
+  else if (isRealAlias(c.alias_of)) b += `<span class="tag" title="Stessa cartella di ${esc(c.alias_of)}: contata lì">= ${esc(c.alias_of)}</span>`;
+  if (c.protection === "blocked") b += `<span class="tag lock" title="Cartella di sistema: protetta">${icon("lock")}</span>`;
   return b;
 }
 
@@ -522,37 +571,35 @@ function renderRows() {
   const l = st.listing;
   const empty = $("emptyMsg");
   document.querySelectorAll(".files th[data-sort]").forEach((th) => {
-    th.classList.toggle("sorted", th.dataset.sort === st.sortKey && !th.classList.contains("c-bar"));
+    th.classList.toggle("sorted", th.dataset.sort === st.sortKey && th.textContent !== "Quota");
     th.classList.toggle("asc", st.sortAsc);
   });
   if (!l || l.no_data) {
     tbody.innerHTML = "";
     st.rowsData = [];
     empty.classList.remove("hidden");
-    empty.textContent = "Prima lettura della PS5 in corso: la lista comparirà al termine.";
+    empty.textContent = "Prima lettura della PS5 in corso: l'elenco comparirà al termine.";
     updateSelectionUi();
     return;
   }
   const kids = sortedChildren();
   empty.classList.toggle("hidden", kids.length > 0);
-  if (!kids.length) empty.textContent = l.err ? "Cartella non leggibile: " + l.err : l.excluded ? "Cartella non scansionata (mount o sistema). Usa “Aggiorna cartella” per leggerla." : $("filter").value ? "Nessun elemento corrisponde al filtro." : "Cartella vuota.";
-  const counted = kids.filter((c) => !c.alias_of);
+  if (!kids.length) empty.textContent = l.err ? "Cartella non leggibile: " + l.err
+    : l.excluded ? "Questa cartella non viene letta durante la scansione (mount o sistema). Usa il pulsante Rileggi per vederla."
+    : $("filter").value ? "Nessun elemento corrisponde al filtro." : "Cartella vuota.";
   const total = Math.max(1, l.size || 0);
-  const max = Math.max(1, ...counted.map((c) => c.size));
   tbody.innerHTML = kids.map((c, i) => {
-    const pct = c.alias_of ? 0 : (c.size / max) * 100;
-    const pctTot = c.alias_of ? 0 : (c.size / total) * 100;
-    const sizeCell = c.alias_of || c.excluded ? "—" : fmtSize(c.size) +
+    const pct = c.alias_of ? 0 : (c.size / total) * 100;
+    const sizeCell = c.alias_of || c.excluded ? `<span class="muted">—</span>` : fmtSize(c.size) +
       (c.is_dir && c.files !== null ? `<small>${fmtNum(c.files)} file</small>` : "");
     const cls = [c.is_dir || isRealAlias(c.alias_of) ? "dir" : "file", st.selected.has(c.path) ? "sel" : "", st.highlight === c.path ? "flash" : ""].join(" ");
-    const ico = c.is_link ? "🔗" : c.is_dir ? "📁" : /\.(ffpkg|exfat|ffpfs|ffpfsc)$/i.test(c.name) ? "💿" : /\.pkg$/i.test(c.name) ? "📦" : "📄";
     return `<tr class="${cls}" data-i="${i}">
-      <td><input type="checkbox" class="rchk"${st.selected.has(c.path) ? " checked" : ""}></td>
-      <td class="name" title="${esc(c.path)}"><span class="ico">${ico}</span><span class="nm">${esc(c.name)}</span>${badgesFor(c)}${c.game ? `<span class="sub">🎮 ${esc(c.game)}</span>` : ""}</td>
+      <td><input type="checkbox" class="rchk" aria-label="Seleziona"${st.selected.has(c.path) ? " checked" : ""}></td>
+      <td title="${esc(c.path)}"><div class="nmcell">${icon(iconOf(c))}<div class="nmtext"><span class="nm">${esc(c.name)}</span>${tagsFor(c)}${c.game ? `<span class="game">${esc(c.game)}</span>` : ""}</div></div></td>
       <td class="size">${sizeCell}</td>
-      <td><div class="bar ${c.is_dir ? "" : "file"}"><div style="width:${pct.toFixed(2)}%"></div></div><span class="pct">${pctTot >= 0.1 ? pctTot.toFixed(1) + "% della cartella" : ""}</span></td>
-      <td>${esc(typeOf(c))}</td>
-      <td>${fmtDate(c.mtime)}</td></tr>`;
+      <td>${c.alias_of || c.excluded ? "" : `<div class="share"><div class="meter ${c.is_dir ? "" : "file"}"><div style="width:${pct.toFixed(2)}%"></div></div><span class="pct">${pct >= 0.5 ? Math.round(pct) + "%" : pct > 0 ? "<1%" : ""}</span></div>`}</td>
+      <td class="dim">${esc(typeOf(c))}</td>
+      <td class="dim">${fmtDate(c.mtime)}</td></tr>`;
   }).join("");
   st.rowsData = kids;
   updateSelectionUi();
@@ -560,7 +607,6 @@ function renderRows() {
     const tr = tbody.querySelector("tr.flash");
     if (tr) tr.scrollIntoView({ block: "center" });
   }
-  $("curInfo").textContent = `${kids.length} elementi · ${fmtSize(l.size)} · ${fmtNum(l.files)} file`;
 }
 
 function rowSync() {
@@ -584,7 +630,7 @@ $("rows").addEventListener("click", (e) => {
   } else if (e.ctrlKey || e.metaKey) {
     if (st.selected.has(c.path)) st.selected.delete(c.path); else st.selected.add(c.path);
   } else if (e.target.classList.contains("nm") && (c.is_dir || isRealAlias(c.alias_of))) {
-    return openItem(c);   // clic sul nome di una cartella = apri (come un link)
+    return openItem(c);   // clic sul nome di una cartella = apri
   } else {
     st.selected.clear(); st.selected.add(c.path);
   }
@@ -608,21 +654,23 @@ $("rows").addEventListener("contextmenu", (e) => {
   if (!st.selected.has(c.path)) { st.selected.clear(); st.selected.add(c.path); rowSync(); }
   const n = st.selected.size;
   const items = [];
-  if (n === 1 && (c.is_dir || isRealAlias(c.alias_of))) items.push(["📂 Apri", () => openItem(c)]);
-  items.push(["✏️ Rinomina", () => startAction("rename"), n !== 1]);
-  if (n === 1 && c.residue && c.residue.kind !== "mounted") items.push(["🧪 Rinomina in _OLD (test sicuro)", () => startAction("rename", [c.path], oldName(c.name, c.is_dir))]);
-  items.push(["📦 Sposta…", () => startAction("move")]);
-  items.push(["↻ Rileggi dal vivo", () => refreshPath(c.path)]);
-  items.push(["📋 Copia percorso", () => navigator.clipboard?.writeText(c.path).then(() => toast("Percorso copiato"))]);
+  if (n === 1 && (c.is_dir || isRealAlias(c.alias_of))) items.push({ t: "Apri", k: "Invio", f: () => openItem(c) });
+  items.push({ t: "Rinomina…", k: "F2", f: () => startAction("rename"), off: n !== 1 });
+  if (n === 1 && c.residue && c.residue.kind !== "mounted") items.push({ t: "Rinomina in _OLD", f: () => startAction("rename", [c.path], oldName(c.name, c.is_dir)) });
+  items.push({ t: "Sposta…", f: () => startAction("move") });
+  items.push({ t: "Rileggi dalla PS5", f: () => refreshPath(c.path) });
+  items.push({ t: "Copia percorso", f: () => navigator.clipboard?.writeText(c.path).then(() => toast("Percorso copiato")) });
   items.push(null);
-  items.push([`🗑 Elimina${n > 1 ? ` (${n})` : ""}…`, () => startAction("delete")]);
+  items.push({ t: n > 1 ? `Elimina ${n} elementi…` : "Elimina…", k: "Canc", f: () => startAction("delete"), cls: "danger" });
   const m = $("ctxMenu");
   m.innerHTML = "";
   items.forEach((it) => {
     if (!it) { m.appendChild(document.createElement("hr")); return; }
     const b = document.createElement("button");
-    b.textContent = it[0]; b.disabled = !!it[2];
-    b.onclick = () => { hideCtx(); it[1](); };
+    b.innerHTML = `<span>${esc(it.t)}</span>${it.k ? `<span class="k">${it.k}</span>` : ""}`;
+    b.disabled = !!it.off;
+    if (it.cls) b.className = it.cls;
+    b.onclick = () => { hideCtx(); it.f(); };
     m.appendChild(b);
   });
   m.classList.remove("hidden");
@@ -646,19 +694,27 @@ document.querySelectorAll(".files th[data-sort]").forEach((th) => (th.onclick = 
   renderRows();
 }));
 $("filter").addEventListener("input", () => { renderRows(); if (st.view === "map") renderTreemap(); });
+$("clearSelBtn").onclick = () => { st.selected.clear(); rowSync(); };
 
 function updateSelectionUi() {
   const items = (st.rowsData || []).filter((c) => st.selected.has(c.path));
   const n = st.selected.size;
-  const size = items.reduce((a, c) => a + (c.alias_of ? 0 : c.size), 0);
-  $("selInfo").textContent = n ? `${n} selezionati · ${fmtSize(size)}` : "Seleziona uno o più elementi (clic, Ctrl+clic, Maiusc+clic) oppure tasto destro";
-  $("deleteBtn").disabled = !n;
-  $("moveBtn").disabled = !n;
+  const l = st.listing;
+  if (n) {
+    const size = items.reduce((a, c) => a + (c.alias_of ? 0 : c.size), 0);
+    $("selInfo").innerHTML = `<b>${n === 1 ? "1 selezionato" : n + " selezionati"}</b> · ${fmtSize(size)}`;
+  } else if (l && !l.no_data) {
+    $("selInfo").innerHTML = `${plural((st.rowsData || []).length, "elemento", "elementi")} · <b>${fmtSize(l.size)}</b>` +
+      (l.files != null ? ` · ${fmtNum(l.files)} file` : "") + ` <span class="muted">· clic destro per le azioni</span>`;
+  } else {
+    $("selInfo").textContent = "";
+  }
+  $("selActions").classList.toggle("hidden", !n);
   $("renameBtn").disabled = n !== 1;
   $("chkAll").checked = n > 0 && n === (st.rowsData || []).length;
 }
 
-// ------------------------------------------------------------------ treemap (squarified)
+// ------------------------------------------------------------------ mappa (treemap squarified)
 function squarify(items, x, y, w, h, out) {
   items = items.filter((i) => i.v > 0);
   if (!items.length) return;
@@ -693,6 +749,12 @@ function squarify(items, x, y, w, h, out) {
     return Math.max((s * s * mx) / (sum * sum), (sum * sum) / (s * s * mn));
   }
 }
+function tileColor(c, i) {
+  if (c.mount_of) return "hsl(258 32% 46%)";                                   // ShadowMount
+  if (c.residue && c.residue.kind !== "mounted") return "hsl(34 62% 40%)";     // residuo
+  if (!c.is_dir) return "hsl(40 4% 40%)";                                       // file
+  return `hsl(214 42% ${44 - (i % 4) * 4}%)`;                                    // cartelle
+}
 function renderTreemap() {
   const box = $("treemap");
   const kids = sortedChildren().filter((c) => !c.alias_of && c.size > 0).sort((a, b) => b.size - a.size);
@@ -702,11 +764,9 @@ function renderTreemap() {
   const total = kids.reduce((a, c) => a + c.size, 0) || 1;
   box.innerHTML = rects.map((r, i) => {
     const c = r.c;
-    const hue = c.mount_of ? 265 : c.residue && c.residue.kind !== "mounted" ? 38 : (c.is_dir ? 215 + (i * 23) % 60 : 150);
-    const light = c.is_dir ? 38 : 30;
-    const label = r.w > 50 && r.h > 28 ? `<div class="t">${esc(c.name)}</div><div class="s">${c.game ? esc(c.game) + " · " : ""}${fmtSize(c.size)} · ${(c.size / total * 100).toFixed(1)}%</div>` : "";
-    return `<div class="tm" data-i="${i}" style="left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;background:hsl(${hue} 60% ${light}%)" title="${esc(c.name)} — ${fmtSize(c.size)}">${label}</div>`;
-  }).join("") || `<div class="empty">Nessun contenuto da mostrare.</div>`;
+    const label = r.w > 56 && r.h > 30 ? `<div class="t">${esc(c.name)}</div><div class="s">${fmtSize(c.size)} · ${Math.round(c.size / total * 100)}%${c.game ? " · " + esc(c.game) : ""}</div>` : "";
+    return `<div class="tm" data-i="${i}" style="left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;background:${tileColor(c, i)}" title="${esc(c.name)} · ${fmtSize(c.size)}">${label}</div>`;
+  }).join("") || `<div class="empty">Niente da mostrare.</div>`;
   box.querySelectorAll(".tm").forEach((d) => (d.onclick = () => {
     const c = rects[+d.dataset.i].c;
     if (c.is_dir) navigate(c.path);
@@ -726,15 +786,16 @@ $("viewMap").onclick = () => setView("map");
 window.addEventListener("resize", () => { if (st.view === "map" && st.tab === "explore") renderTreemap(); });
 
 $("upBtn").onclick = () => navigate(parentOf(st.path));
+$("backBtn").onclick = goBack;
 async function refreshPath(path) {
   try {
     const r = await POST("/api/refresh", { path });
-    if (!r.ok) toast(r.error, true); else toast("Riletto dalla PS5");
+    if (!r.ok) toast(r.error, true); else toast("Riletta dalla PS5");
     await refreshState();
   } catch (e) { toast(e.message, true); }
 }
 $("refreshDirBtn").onclick = async () => {
-  if (st.path === "/") return $("rescanBtn").click();   // tutta la PS5: scansione completa (più veloce, in parallelo)
+  if (st.path === "/") return startScan();   // tutta la PS5: lettura completa
   $("refreshDirBtn").disabled = true;
   await refreshPath(st.path);
   $("refreshDirBtn").disabled = false;
@@ -742,10 +803,15 @@ $("refreshDirBtn").onclick = async () => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") hideCtx();
   if (!$("modal").classList.contains("hidden")) { if (e.key === "Escape" && !$("modal").dataset.locked) closeModal(); return; }
-  if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
-  if (e.key === "F5") { e.preventDefault(); if (st.state?.session) $("rescanBtn").click(); return; }
+  if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") {
+    if (e.key === "Escape" && e.target.id === "filter") { e.target.value = ""; renderRows(); e.target.blur(); }
+    return;
+  }
+  if (e.key === "F5") { e.preventDefault(); if (st.state?.session) startScan(); return; }
   if (st.tab !== "explore") return;
   if (e.key === "Backspace") { e.preventDefault(); navigate(parentOf(st.path)); }
+  if (e.key === "ArrowLeft" && e.altKey) { e.preventDefault(); goBack(); }
+  if (e.key === "/") { e.preventDefault(); $("filter").focus(); }
   if (e.key === "Delete" && st.selected.size) startAction("delete");
   if (e.key === "F2" && st.selected.size === 1) startAction("rename");
   if (e.key === "Enter" && st.selected.size === 1) { const c = st.rowsData.find((x) => st.selected.has(x.path)); if (c) openItem(c); }
@@ -768,7 +834,9 @@ async function startAction(action, presetPaths, presetName) {
     ]);
     setTimeout(() => {
       const i = $("newName"); if (!i) return;
-      i.focus(); i.select();
+      i.focus();
+      const dot = i.value.lastIndexOf(".");
+      i.setSelectionRange(0, dot > 0 && !presetName ? dot : i.value.length);
       i.onkeydown = (e) => { if (e.key === "Enter") $("modalActions").querySelector(".primary").click(); };
     }, 30);
     return;
@@ -787,10 +855,9 @@ async function pickFolder(start, done) {
     try { l = await GET("/api/list?path=" + encodeURIComponent(cur)); } catch (e) { l = { children: [] }; }
     cur = l.path || cur;
     const dirs = (l.children || []).filter((c) => c.is_dir && !c.alias_of && c.protection !== "blocked" || isRealAlias(c.alias_of)).sort((a, b) => a.name.localeCompare(b.name));
-    $("modalBody").innerHTML = `<p class="muted">Scegli la cartella di destinazione. Sullo stesso disco lo spostamento è istantaneo;
-      verso un altro disco (es. SSD → USB) la PS5 deve copiare tutti i dati.</p>
-      <label class="fld">Destinazione</label><input id="destPath" style="width:100%" value="${esc(cur)}">
-      <div class="folderpick">${cur !== "/" ? `<div data-p="${esc(parentOf(cur))}">⬆ .. (cartella superiore)</div>` : ""}${dirs.map((d) => `<div data-p="${esc(d.alias_of && isRealAlias(d.alias_of) ? d.alias_of : d.path)}">📁 ${esc(d.name)}</div>`).join("") || `<div class="muted">(nessuna sottocartella)</div>`}</div>`;
+    $("modalBody").innerHTML = `<p class="muted" style="margin-top:-4px">Sullo stesso disco lo spostamento è immediato; verso un altro disco la PS5 copia i dati e poi elimina l'originale.</p>
+      <label class="fld">Destinazione</label><input id="destPath" class="mono" style="width:100%" value="${esc(cur)}">
+      <div class="folderpick">${cur !== "/" ? `<div data-p="${esc(parentOf(cur))}">${icon("up")}<span>Cartella superiore</span></div>` : ""}${dirs.map((d) => `<div data-p="${esc(d.alias_of && isRealAlias(d.alias_of) ? d.alias_of : d.path)}">${icon("folder")}<span>${esc(d.name)}</span></div>`).join("") || `<div class="muted">Nessuna sottocartella</div>`}</div>`;
     $("modalBody").querySelectorAll(".folderpick div[data-p]").forEach((d) => (d.onclick = () => { cur = d.dataset.p; draw(); }));
   }
   modal("Sposta in…", "", [
@@ -803,50 +870,49 @@ async function pickFolder(start, done) {
 const ACTION_LABEL = { delete: "Eliminazione", move: "Spostamento", rename: "Rinomina" };
 
 async function prepareAndConfirm(action, paths, extra) {
-  modal(ACTION_LABEL[action] + ": controllo sulla PS5…", `<p>Verifico sulla PS5 lo stato reale degli elementi (non uso i dati salvati)…</p><div class="progress"><div style="width:100%;opacity:.4"></div></div>`, []);
+  modal("Controllo sulla PS5", `<p>Verifico lo stato reale degli elementi direttamente sulla console.</p>${WAIT}`, []);
   $("modal").dataset.locked = "1";
   let plan;
   try {
     plan = await POST("/api/prepare", { action, paths, ...extra });
   } catch (e) {
     closeModal();
-    modal("Impossibile procedere", `<div class="alert danger">${esc(e.message)}</div>`);
+    modal("Impossibile procedere", `<div class="msg danger">${esc(e.message)}</div>`);
     return;
   }
   delete $("modal").dataset.locked;
   refreshState();
   const rows = plan.items.map((it) => {
     let note = "";
-    if (!it.exists) note = `<span class="badge b-err">non esiste più</span>`;
-    else if (it.changed) note = `<span class="badge b-res">cambiato</span>`;
-    if (it.protection.level === "blocked") note += `<span class="badge b-err">🔒 protetto</span>`;
-    else if (it.protection.level === "warn") note += `<span class="badge b-res">delicato</span>`;
-    return `<tr><td class="mono">${esc(it.path)} ${note}</td><td class="r">${it.exists ? fmtSize(it.size) : "—"}</td>
+    if (!it.exists) note = `<span class="tag danger">non esiste più</span>`;
+    else if (it.changed) note = `<span class="tag warn">cambiato</span>`;
+    if (it.protection.level === "blocked") note += `<span class="tag danger">protetto</span>`;
+    else if (it.protection.level === "warn") note += `<span class="tag warn">delicato</span>`;
+    return `<tr><td><span class="mono">${esc(it.path)}</span>${note}</td><td class="r">${it.exists ? fmtSize(it.size) : "—"}</td>
       <td class="r">${it.exists && it.files != null ? fmtNum(it.files) : "—"}</td></tr>`;
   }).join("");
   let html = "";
-  if (plan.changed) html += `<div class="alert warn"><b>Attenzione:</b> sulla PS5 la situazione è diversa dai dati salvati. Ho aggiornato la vista: i valori qui sotto sono quelli reali, letti adesso.</div>`;
+  if (plan.changed) html += `<div class="msg warn">Sulla PS5 la situazione è diversa dai dati salvati: i valori qui sotto sono quelli letti adesso.</div>`;
   plan.items.filter((i) => i.protection.level !== "ok").forEach((i) => {
-    html += `<div class="alert ${i.protection.level === "blocked" ? "danger" : "warn"}"><span class="mono">${esc(i.path)}</span>: ${esc(i.protection.reason)}</div>`;
+    html += `<div class="msg ${i.protection.level === "blocked" ? "danger" : "warn"}">${esc(i.protection.reason)}</div>`;
   });
-  plan.problems.forEach((p) => (html += `<div class="alert danger">${esc(p)}</div>`));
-  (plan.warnings || []).forEach((p) => (html += `<div class="alert warn">${esc(p)}</div>`));
-  html += `<table class="items"><tr><th>Elemento</th><th class="r">Dimensione (reale)</th><th class="r">File</th></tr>${rows}</table>`;
+  plan.problems.forEach((p) => (html += `<div class="msg danger">${esc(p)}</div>`));
+  (plan.warnings || []).forEach((p) => (html += `<div class="msg warn">${esc(p)}</div>`));
+  html += `<table class="tbl compact"><tr><th>Elemento</th><th class="r">Dimensione</th><th class="r">File</th></tr>${rows}</table>`;
   if (action === "delete" && !plan.blocked) {
-    html += `<p><b>Totale: ${fmtSize(plan.total_size)} · ${fmtNum(plan.total_files)} file.</b></p>
-      <div class="alert danger"><b>Operazione definitiva.</b> I file verranno cancellati dalla PS5: non c'è un cestino.</div>`;
+    html += `<p class="total">Totale ${fmtSize(plan.total_size)} · ${fmtNum(plan.total_files)} file. Non c'è un cestino: l'eliminazione è definitiva.</p>`;
   } else if (action === "move") {
     html += `<p>Destinazione: <span class="mono">${esc(plan.dest)}</span></p>`;
   } else if (action === "rename") {
     html += `<p>Nuovo nome: <span class="mono">${esc(plan.new_name)}</span></p>`;
   }
   if (plan.needs_typed_confirm && !plan.blocked) {
-    html += `<label class="fld">Operazione delicata: per confermare scrivi <b>${plan.confirm_word}</b></label><input id="typedConfirm" autocomplete="off" style="width:100%">`;
+    html += `<label class="fld">Operazione delicata: per confermare scrivi <b>${esc(plan.confirm_word)}</b></label><input id="typedConfirm" autocomplete="off" spellcheck="false" style="width:100%">`;
   }
-  const actions = [{ label: plan.blocked ? "Chiudi" : "Annulla", cls: plan.blocked ? "primary" : "ghost" }];
+  const actions = [{ label: plan.blocked ? "Chiudi" : "Annulla", cls: plan.blocked ? "primary" : "" }];
   if (!plan.blocked) {
     actions.push({
-      label: action === "delete" ? `Elimina definitivamente (${fmtSize(plan.total_size)})` : "Conferma",
+      label: action === "delete" ? `Elimina ${fmtSize(plan.total_size)}` : action === "move" ? "Sposta" : "Rinomina",
       cls: action === "delete" ? "danger solid" : "primary",
       onClick: async () => {
         const typed = $("typedConfirm") ? $("typedConfirm").value : "";
@@ -858,12 +924,16 @@ async function prepareAndConfirm(action, paths, extra) {
       },
     });
   }
-  modal((plan.blocked ? "Operazione non consentita: " : "Conferma: ") + ACTION_LABEL[action].toLowerCase(), html, actions);
+  const n = plan.items.length;
+  const what = n === 1 ? "1 elemento" : `${n} elementi`;
+  const title = plan.blocked ? "Operazione non consentita"
+    : action === "delete" ? `Eliminare ${what}?` : action === "move" ? `Spostare ${what}?` : "Rinominare?";
+  modal(title, html, actions);
   const tc = $("typedConfirm"); if (tc) tc.focus();
 }
 
 function runJob(job) {
-  modal(ACTION_LABEL[job.kind] + " in corso…", `<div class="progress"><div id="jobBar" style="width:0%"></div></div><p id="jobText" class="mono"></p><p id="jobNote" class="muted"></p>`, [
+  modal(ACTION_LABEL[job.kind] + " in corso", `<div class="progress"><div id="jobBar" style="width:0%"></div></div><p id="jobText" class="mono"></p><p id="jobNote" class="muted"></p>`, [
     { label: "Interrompi", cls: "danger", onClick: async () => { await POST("/api/job/cancel", { id: job.id }); return true; } },
   ]);
   $("modal").dataset.locked = "1";
@@ -872,19 +942,20 @@ function runJob(job) {
     try { j = await GET("/api/job?id=" + job.id); } catch (e) { setTimeout(tick, 1000); return; }
     const pct = j.total ? Math.min(100, (j.done / j.total) * 100) : 0;
     if ($("jobBar")) $("jobBar").style.width = pct.toFixed(1) + "%";
-    if ($("jobText")) $("jobText").textContent = j.unit === "byte" ? (j.current || "") : `${fmtNum(j.done)} / ${fmtNum(j.total)} — ${j.current || ""}`;
+    if ($("jobText")) $("jobText").textContent = j.unit === "byte" ? (j.current || "") : `${fmtNum(j.done)} / ${fmtNum(j.total)} · ${j.current || ""}`;
     if ($("jobNote")) $("jobNote").textContent = j.note || "";
     if (j.state === "running") { setTimeout(tick, 600); return; }
     delete $("modal").dataset.locked;
     const okN = j.results.filter((r) => r.ok).length;
-    let html = j.error ? `<div class="alert danger">${esc(j.error)}</div>` : "";
-    if (j.state === "cancelled") html += `<div class="alert warn">Operazione interrotta.</div>`;
-    html += `<div class="alert ${okN === j.results.length && !j.error ? "ok" : "warn"}">${okN} di ${j.results.length} completati in ${j.elapsed} s.</div>`;
+    const allOk = okN === j.results.length && !j.error;
+    let html = j.error ? `<div class="msg danger">${esc(j.error)}</div>` : "";
+    if (j.state === "cancelled") html += `<div class="msg warn">Operazione interrotta.</div>`;
+    html += `<div class="msg ${allOk ? "ok" : "warn"}">${okN} di ${j.results.length} completati in ${j.elapsed} s.</div>`;
     j.results.filter((r) => !r.ok).forEach((r) => {
-      html += `<div class="alert danger"><span class="mono">${esc(r.path)}</span>: ${esc(r.error || "non completato")}
+      html += `<div class="msg danger"><span class="mono">${esc(r.path)}</span>: ${esc(r.error || "non completato")}
         ${(r.details || []).length ? `<details><summary>Dettagli</summary><div class="mono">${r.details.map(esc).join("<br>")}</div></details>` : ""}</div>`;
     });
-    modal("Operazione terminata", html);
+    modal(allOk ? "Fatto" : "Operazione terminata", html);
     st.selected.clear();
     refreshState();
   };
@@ -896,14 +967,14 @@ $("settingsBtn").onclick = () => {
   const s = st.state.settings;
   const prof = st.state.active;
   modal("Impostazioni", `
-    <label class="fld"><input type="checkbox" id="setAgent" ${s.auto_agent ? "checked" : ""}>
-      Invia automaticamente l'agente alla PS5 (porta 9021) quando mi collego</label>
-    <label class="fld">Connessioni FTP in parallelo per la scansione (1–16; se la PS5 dà errori prova 2)</label><input id="setWorkers" type="number" min="1" max="16" value="${s.scan_workers}">
-    <label class="fld">Tempo massimo di attesa della PS5 (secondi)</label><input id="setTimeout" type="number" min="3" max="60" value="${s.timeout}">
-    <label class="fld">Cartelle da NON scansionare, una per riga (oltre a /dev, /proc, /mnt/sandbox, /mnt/shadowmnt)</label><textarea id="setExclude">${esc((s.exclude || []).join("\n"))}</textarea>
-    <label class="fld">Cartelle extra dove cercare residui (una per riga, * = qualsiasi nome)</label><textarea id="setRoots">${esc((s.residue_roots || []).join("\n"))}</textarea>
-    <p class="muted small">Le cartelle di sistema (/system, /system_ex, /preinst, /user/home…) sono sempre protette.</p>
-    ${prof ? `<p><button class="btn ghost" id="delProfile">Dimentica la console “${esc(prof.name)}”</button></p>` : ""}`, [
+    <label class="fld check"><input type="checkbox" id="setAgent" ${s.auto_agent ? "checked" : ""}>
+      Invia l'agente alla PS5 quando mi collego (porta 9021)</label>
+    <label class="fld">Connessioni in parallelo per la lettura via FTP (1–16; con errori prova 2)</label><input id="setWorkers" type="number" min="1" max="16" value="${s.scan_workers}">
+    <label class="fld">Attesa massima della PS5, in secondi</label><input id="setTimeout" type="number" min="3" max="60" value="${s.timeout}">
+    <label class="fld">Cartelle da non leggere, una per riga (oltre a /dev, /proc, /mnt/sandbox, /mnt/shadowmnt)</label><textarea id="setExclude">${esc((s.exclude || []).join("\n"))}</textarea>
+    <label class="fld">Altre cartelle dove cercare residui, una per riga (* = qualsiasi nome)</label><textarea id="setRoots">${esc((s.residue_roots || []).join("\n"))}</textarea>
+    <p class="muted">Le cartelle di sistema (/system, /system_ex, /preinst, /user/home…) restano sempre protette.</p>
+    ${prof ? `<p><button class="btn danger" id="delProfile">Dimentica “${esc(prof.name)}”</button></p>` : ""}`, [
     { label: "Annulla" },
     { label: "Salva", cls: "primary", onClick: async () => {
       try {
@@ -912,7 +983,7 @@ $("settingsBtn").onclick = () => {
           auto_agent: $("setAgent").checked,
           exclude: $("setExclude").value.split("\n"), residue_roots: $("setRoots").value.split("\n"),
         });
-        toast("Salvato: vale dalla prossima scansione");
+        toast("Salvato: vale dalla prossima lettura");
         refreshState();
       } catch (e) { toast(e.message, true); return true; }
     } },
@@ -921,24 +992,32 @@ $("settingsBtn").onclick = () => {
   if (dp) dp.onclick = async () => { await POST("/api/profile/delete", { name: prof.name }); closeModal(); toast("Console dimenticata"); refreshState(); };
 };
 
-$("helpBtn").onclick = () => modal("Guida rapida", `
-  <ol class="steps">
-    <li><b>Panoramica</b>: quanto spazio occupano i dischi e quanto puoi liberare.</li>
-    <li><b>Esplora file</b>: come Esplora risorse, ma ogni cartella mostra subito quanto pesa. Doppio clic (o clic sul nome) per entrare,
-      <b>tasto destro</b> per le azioni, Backspace per tornare su, <b>Canc</b> per eliminare, <b>F2</b> per rinominare.</li>
-    <li><b>Giochi</b>: tutti i giochi con nome, dove sono e quanto pesano (incluse patch e DLC).</li>
-    <li><b>Residui</b>: copie di giochi già installati rimaste in <span class="mono">/data/homebrew</span> o su USB.
-      I giochi montati da ShadowMount vengono riconosciuti e <b>non</b> sono indicati come residui.</li>
-    <li><b>Riscansiona</b> (F5) rilegge tutta la PS5. <b>Aggiorna cartella</b> rilegge solo quella che stai guardando.</li>
-  </ol>
-  <p class="muted">Sicurezza: prima di ogni modifica l'app ricontrolla la PS5 dal vivo; le cartelle di sistema sono bloccate;
-  per le cartelle dei giochi serve scrivere una parola di conferma. Le azioni vengono registrate nel file actions.log.</p>`);
+$("helpBtn").onclick = () => modal("Guida", `<dl class="help">
+  <dt>Panoramica</dt><dd>Spazio libero di ogni disco, giochi più grandi e spazio recuperabile.</dd>
+  <dt>File</dt><dd>Come Esplora risorse, ma ogni cartella mostra quanto pesa. Doppio clic o clic sul nome per aprire,
+    clic destro per le azioni. <kbd>Backspace</kbd> cartella superiore, <kbd>Alt</kbd>+<kbd>←</kbd> indietro,
+    <kbd>/</kbd> filtra, <kbd>F2</kbd> rinomina, <kbd>Canc</kbd> elimina.</dd>
+  <dt>Giochi</dt><dd>Nome, disco e peso di ogni gioco, incluse patch e DLC. I giochi di ShadowMount sono riconosciuti.</dd>
+  <dt>Residui</dt><dd>Copie di giochi già installati rimaste nelle cartelle di installazione o su USB.</dd>
+  <dt>Come si leggono i numeri</dt><dd>La dimensione di una cartella è la somma dei file al suo interno. Mount e collegamenti
+    (per esempio <span class="mono">/data</span> e i mount di ShadowMount) non vengono contati due volte.</dd>
+  <dt>Sicurezza</dt><dd>Prima di ogni modifica l'app rilegge la PS5 dal vivo. Le cartelle di sistema sono bloccate; per quelle
+    dei giochi va scritta una parola di conferma. Le azioni vengono registrate in actions.log.</dd>
+  <dt>Aggiornare i dati</dt><dd><kbd>F5</kbd> o Riscansiona rilegge tutta la PS5; il pulsante accanto al filtro rilegge solo la cartella aperta.</dd>
+  </dl>`);
 
 async function showScanErrors() {
   const r = await GET("/api/scan_errors");
-  modal("Cartelle non leggibili", `<p class="muted">Cartelle che il server FTP non permette di leggere (di solito cartelle di sistema protette). È normale: la scansione prosegue senza.</p>
-    <table class="items">${r.errors.map((e) => `<tr><td class="mono">${esc(e.path)}</td><td>${esc(e.error)}</td></tr>`).join("")}</table>`);
+  modal("Cartelle non leggibili", `<p class="muted" style="margin-top:-4px">La PS5 non permette di leggere queste cartelle, di solito perché sono di sistema. La lettura prosegue senza.</p>
+    <table class="tbl compact">${r.errors.map((e) => `<tr><td class="mono">${esc(e.path)}</td><td class="muted">${esc(e.error)}</td></tr>`).join("")}</table>`);
 }
 
 // ------------------------------------------------------------------ avvio
+setIcon("backBtn", "back");
+setIcon("upBtn", "up");
+setIcon("refreshDirBtn", "refresh");
+setIcon("settingsBtn", "settings");
+setIcon("helpBtn", "help");
+setIcon("rescanBtn", "refresh", "Riscansiona");
+document.querySelector(".search-ico").innerHTML = icon("search");
 refreshState();

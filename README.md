@@ -125,11 +125,16 @@ Inoltre:
 
 ## Interfaccia
 
-- **Panoramica**: un riquadro per ogni disco (SSD interno, memorie estese, USB) con lo spazio
-  occupato, lo spazio libero se il server lo fornisce, quanto puoi liberare e i giochi più pesanti.
-- **Esplora file**: Nome | Dimensione | Peso nella cartella | Tipo | Modificato, ordinabile per colonna
-  (di default per dimensione decrescente). Ci sono anche il breadcrumb, un filtro e la vista **Mappa** (treemap).
-  Entri in una cartella con doppio clic o clic sul nome; il **tasto destro** apre il menu delle azioni.
+La barra laterale mostra sempre la console collegata, le sezioni e lo spazio libero di ogni disco.
+Il tema (chiaro o scuro) segue quello di Windows.
+
+- **Panoramica**: tabella dei dischi (SSD interno, memorie estese, USB) con spazio libero, totale e
+  spazio occupato dai file letti dall'app, più i giochi più grandi e lo spazio recuperabile.
+- **File**: Nome | Dimensione | Quota | Tipo | Modificato, ordinabile per colonna
+  (di default per dimensione decrescente). Ci sono anche Indietro (Alt+←), il percorso cliccabile,
+  un filtro (tasto `/`) e la vista **Mappa** (treemap).
+  Entri in una cartella con doppio clic o clic sul nome; selezionando elementi compare la barra con
+  Rinomina / Sposta / Elimina, e il **tasto destro** apre il menu delle azioni.
   Accanto alle cartelle dei giochi compare il loro nome (letto da `param.json`).
 - **Giochi**: tutti i giochi installati con nome, posizione e peso, incluse patch e DLC.
   Per ognuno vedi dove sono i suoi file.
