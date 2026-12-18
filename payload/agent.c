@@ -51,11 +51,16 @@
 #  include <sys/mount.h>
 #  include <sys/param.h>
 #  include <sys/syscall.h>
+#  include <sys/sysctl.h>
 #  include <ps5/kernel.h>
 #  include <ps5/payload.h>
 #endif
 
-#define AGENT_VERSION "1.0.4"
+#define AGENT_VERSION "1.0.5"
+/* nome del processo, quello che mostrano PS5Upload e i gestori di payload
+   (al massimo 19 caratteri). Le versioni fino alla 1.0.4 si chiamavano
+   "ps5space-agent". */
+#define PROC_NAME "PS5SpaceExplorer"
 #define AGENT_PROTO   1
 #define AGENT_PORT    9314
 #define HTTP_PORT     9315           /* interfaccia web servita dalla PS5 */
@@ -307,6 +312,24 @@ out_entry(client_t *c, const char *name, const char *real, const struct stat *st
 
 
 /* ------------------------------------------------------------ HELLO / DF */
+/* Nome del processo come lo vede il sistema (kinfo_proc, stesso campo letto da
+   kill_previous): per controllare dal Test compatibilità che il nome sia giusto. */
+static const char *
+own_name(void) {
+#ifdef AGENT_HOST
+  return "host";
+#else
+  static char name[20];
+  int mib[4] = {1, 14, 1, getpid()};      /* CTL_KERN, KERN_PROC, KERN_PROC_PID */
+  uint8_t buf[2048];
+  size_t size = sizeof buf;
+  if(sysctl(mib, 4, buf, &size, NULL, 0) || size < 447 + sizeof name) return "?";
+  memcpy(name, &buf[447], sizeof name - 1);
+  name[sizeof name - 1] = 0;
+  return name;
+#endif
+}
+
 static void
 cmd_hello(client_t *c) {
   send_ok(c);
@@ -317,6 +340,9 @@ cmd_hello(client_t *c) {
   out_str(c, "FW\thost\n");
 #endif
   out_fmt(c, "KP\t%s\n", g_kpipe ? "ok" : "no");
+  out_str(c, "PN\t");
+  out_esc(c, own_name());
+  out_str(c, "\n");
   send_end(c);
 }
 
@@ -1446,7 +1472,6 @@ ask_previous_to_quit(void) {
 }
 
 #ifndef AGENT_HOST
-#include <sys/sysctl.h>
 /* Se un agente vecchio è bloccato e non risponde a BYE: lo si termina come fa
    ftpsrv con le sue copie (stesso metodo, stessi offset di kinfo_proc). */
 static void
@@ -1464,7 +1489,8 @@ kill_previous(void) {
       if(sz <= 0) break;
       pid_t pid = *(pid_t*)&p[72];
       const char *tdname = (const char*)&p[447];
-      if(pid != me && !strncmp(tdname, "ps5space-agent", 15)) {
+      if(pid != me && (!strncmp(tdname, PROC_NAME, sizeof PROC_NAME) ||
+                       !strncmp(tdname, "ps5space-agent", 15))) {
         kill(pid, SIGKILL);
       }
       p += sz;
@@ -1805,7 +1831,10 @@ main(int argc, char *argv[]) {
   }
 
 #ifndef AGENT_HOST
-  syscall(SYS_thr_set_name, -1, "ps5space-agent");
+  /* come fa elfldr con "payload.elf": -1 = il processo; poi anche il thread */
+  syscall(SYS_thr_set_name, -1, PROC_NAME);
+  long tid = -1;
+  if(!syscall(SYS_thr_self, &tid)) syscall(SYS_thr_set_name, tid, PROC_NAME);
   /* icona nel menu: con l'identità data dal caricatore, come BFpilot e il
      campione dell'SDK. Se mancano i permessi sui file si riprova dopo. */
   if(tile) tile_rc = install_tile();

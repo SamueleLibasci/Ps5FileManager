@@ -1543,6 +1543,7 @@
       check("Agente", true, `versione ${info.V || "?"}, firmware ${info.FW || "?"}`);
       if (info.KP) check("Uscita sicura dell'agente", info.KP === "ok", info.KP === "ok" ? "pipe kernel rilasciata"
         : "pipe kernel NON rilasciata: riavvia la PS5 prima di inviare di nuovo l'agente");
+      if (info.PN) check("Nome del processo", info.PN !== "?", `${info.PN} (così lo vedi in PS5Upload e nei gestori di payload)`);
       for (const p of ["/", "/user/app", "/user/data", "/data", "/mnt"]) {
         try { check(`Lettura ${p}`, true, `${(await agent.listDir(p)).length} voci`); } catch (e) { check(`Lettura ${p}`, false, e.message); }
       }
