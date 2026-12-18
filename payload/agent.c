@@ -56,7 +56,7 @@
 #  include <ps5/payload.h>
 #endif
 
-#define AGENT_VERSION "1.0.10"
+#define AGENT_VERSION "1.0.11"
 /* nome del processo, quello che mostrano PS5Upload e i gestori di payload
    (al massimo 19 caratteri). È il nome del file: PS5Upload riconosce così che
    il payload è "in esecuzione". Prima: "ps5space-agent" (fino alla 1.0.4),
@@ -650,10 +650,12 @@ scan_dir(scan_t *s, int depth) {
     out_str(c, "\n");
     return;
   }
-  DIR *d = opendir(s->real);
+  /* per la radice s->real è "" (evita "//nome" nei figli): si apre "/" */
+  const char *dir = s->real[0] ? s->real : "/";
+  DIR *d = opendir(dir);
   if(!d) {
     int e0 = errno;
-    if(depth <= 1) bootlog("scan: %s non leggibile, errno %d", s->real, e0);
+    if(depth <= 1) bootlog("scan: %s non leggibile, errno %d", dir, e0);
     errno = e0;
     out_fmt(c, "x\t%d\t", errno);
     out_esc(c, s->ps5);
