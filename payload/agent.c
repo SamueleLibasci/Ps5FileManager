@@ -56,7 +56,7 @@
 #  include <ps5/payload.h>
 #endif
 
-#define AGENT_VERSION "1.1.0"
+#define AGENT_VERSION "1.1.1"
 /* nome del processo, quello che mostrano PS5Upload e i gestori di payload
    (al massimo 19 caratteri). È il nome del file: PS5Upload riconosce così che
    il payload è "in esecuzione". Prima: "ps5space-agent" (fino alla 1.0.4),
@@ -79,6 +79,8 @@ static int  g_http_port = HTTP_PORT;
 static int  g_srv_fd = -1, g_web_fd = -1; /* porte d'ascolto, chiuse su BYE */
 static int  g_clients = 0;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+#define AGENT_AUTHID 0x4801000000000013ULL  /* stessa identità di ftpsrv */
+static unsigned long long __attribute__((unused)) g_orig_authid = 0; /* identità data dal caricatore */
 static int  g_kpipe = 0;            /* 1 = pipe kernel dell'SDK rilasciata */
 
 
@@ -1650,6 +1652,28 @@ void *__dlopen(const char *, int);       /* crt dell'SDK (rtld_dlfcn.c) */
 void *__dlsym(void *, const char *);
 #define TILE_RTLD_NOW 2
 
+char *__dlerror(void);
+
+static void
+tile_load(int (**init)(void), int (**inst)(const char*, const char*, void*), int pass) {
+  /* stesse librerie del campione install_app dell'SDK */
+  static const char *deps[] = {"libSceIpmi.sprx", "libSceUserService.sprx",
+                               "libSceSystemService.sprx", NULL};
+  for(int i = 0; deps[i]; i++) {
+    if(!__dlopen(deps[i], TILE_RTLD_NOW))
+      bootlog("icona[%d]: %s non caricata: %s", pass, deps[i], __dlerror());
+  }
+  void *lib = __dlopen("libSceAppInstUtil.sprx", TILE_RTLD_NOW);
+  if(!lib) {
+    bootlog("icona[%d]: libSceAppInstUtil non caricata: %s", pass, __dlerror());
+    return;
+  }
+  *init = (int (*)(void))__dlsym(lib, "sceAppInstUtilInitialize");
+  if(!*init) bootlog("icona[%d]: sceAppInstUtilInitialize assente: %s", pass, __dlerror());
+  *inst = (int (*)(const char*, const char*, void*))__dlsym(lib, "sceAppInstUtilAppInstallTitleDir");
+  if(!*inst) bootlog("icona[%d]: AppInstallTitleDir assente: %s", pass, __dlerror());
+}
+
 /* 1 se l'icona è stata registrata */
 static int
 install_tile(void) {
@@ -1660,26 +1684,31 @@ install_tile(void) {
     return 0;
   }
   bootlog("icona: file scritti, carico le librerie");
-  /* stesse librerie del campione install_app dell'SDK */
-  static const char *deps[] = {"libSceIpmi.sprx", "libSceUserService.sprx",
-                               "libSceSystemService.sprx", NULL};
-  for(int i = 0; deps[i]; i++) {
-    if(!__dlopen(deps[i], TILE_RTLD_NOW)) bootlog("icona: %s non caricata", deps[i]);
-  }
-  void *lib = __dlopen("libSceAppInstUtil.sprx", TILE_RTLD_NOW);
-  int (*init)(void) = lib ? (int (*)(void))__dlsym(lib, "sceAppInstUtilInitialize") : NULL;
-  int (*inst)(const char*, const char*, void*) = lib ?
-    (int (*)(const char*, const char*, void*))__dlsym(lib, "sceAppInstUtilAppInstallTitleDir") : NULL;
   char p[PBUF];
   snprintf(p, sizeof p, "%s/user/app/" TILE_TITLE_ID "/sce_sys/param.json", g_root);
+  int (*init)(void) = NULL;
+  int (*inst)(const char*, const char*, void*) = NULL;
+  /* 1° tentativo con l'identità di lettura (ftpsrv); 2° con quella con cui il
+     caricatore ha avviato il payload, come quando le librerie sono linkate */
+  int swapped = 0;                      /* identità originale da ripristinare */
+  for(int pass = 0; pass < 2 && (!init || !inst); pass++) {
+    if(pass == 1) {
+      if(!g_orig_authid || g_orig_authid == AGENT_AUTHID) break;
+      kernel_set_ucred_authid(getpid(), g_orig_authid);
+      swapped = 1;
+    }
+    tile_load(&init, &inst, pass);
+  }
+  rc = -1;
+  if(init && inst && !(rc = init())) rc = inst(TILE_TITLE_ID, "/user/app/", NULL);
+  if(swapped) kernel_set_ucred_authid(getpid(), AGENT_AUTHID);
   if(!init || !inst) {
-    bootlog("icona: libreria di installazione non disponibile (%p)", lib);
     notify("PS5 Space Explorer: icona non creata, libreria di installazione non disponibile. "
-           "Usa ps5space-icona.elf");
+           "Mandami le righe \"icona:\" di /user/data/ps5space-agent.log");
     unlink(p);                            /* ritenta al prossimo avvio */
     return 0;
   }
-  if((rc = init()) || (rc = inst(TILE_TITLE_ID, "/user/app/", NULL))) {
+  if(rc) {
     bootlog("icona: registrazione fallita 0x%08x", (unsigned)rc);
     notify("PS5 Space Explorer: icona non registrata (0x%08x)", (unsigned)rc);
     unlink(p);
@@ -1771,8 +1800,9 @@ main(int argc, char *argv[]) {
   notify("PS5 Space Explorer: avvio agente %s...", AGENT_VERSION);
   bootlog("avvio pid %d", (int)getpid());
   /* stessi privilegi usati da ftpsrv per leggere tutto il filesystem */
-  kernel_set_ucred_authid(getpid(), 0x4801000000000013L);
-  bootlog("authid ok");
+  g_orig_authid = kernel_get_ucred_authid(getpid());
+  kernel_set_ucred_authid(getpid(), AGENT_AUTHID);
+  bootlog("authid ok (prima 0x%016llx)", (unsigned long long)g_orig_authid);
 #else
   g_kpipe = 1;
 #endif
