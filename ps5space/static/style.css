@@ -1,4 +1,4 @@
-/* PS5 Space Explorer — interfaccia. Tema chiaro/scuro secondo il sistema. */
+/* PS5 Space Explorer — interfaccia. Tema chiaro/scuro secondo il sistema (sempre scuro sulla PS5). */
 :root {
   --bg: #f6f6f5; --surface: #ffffff; --side: #efefed; --hover: #e9e9e6; --sel: #dde8fb;
   --line: #e2e2df; --line2: #d3d3cf;
@@ -12,7 +12,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #161616; --surface: #1d1d1d; --side: #121212; --hover: #262626; --sel: #1d3152;
+  --bg: #161616; --surface: #1d1d1d; --side: #121212; --hover: #262626; --sel: #1d3152;
     --line: #2a2a2a; --line2: #363636;
     --text: #e8e8e6; --muted: #9b9b96; --faint: #6c6c68;
     --accent: #4a8dff; --accent-ink: #0b0b0b; --accent-soft: #1b2a44;
@@ -21,6 +21,17 @@
     --bar: #4a8dff; --bar-file: #6a6a66; --bar-other: #4a4a47; --track: #2b2b2b;
     --shadow: 0 12px 34px rgba(0,0,0,.55), 0 1px 3px rgba(0,0,0,.4);
   }
+}
+/* PS5: il browser della console dice "tema chiaro", ma la Home è scura: tema scuro */
+html.tv {
+  --bg: #161616; --surface: #1d1d1d; --side: #121212; --hover: #262626; --sel: #1d3152;
+  --line: #2a2a2a; --line2: #363636;
+  --text: #e8e8e6; --muted: #9b9b96; --faint: #6c6c68;
+  --accent: #4a8dff; --accent-ink: #0b0b0b; --accent-soft: #1b2a44;
+  --danger: #ff6b63; --danger-soft: #3a1c1a; --warn: #e8a23b; --warn-soft: #33270f;
+  --ok: #5cc28a; --sm: #b49cff; --sm-soft: #2a2340;
+  --bar: #4a8dff; --bar-file: #6a6a66; --bar-other: #4a4a47; --track: #2b2b2b;
+  --shadow: 0 12px 34px rgba(0,0,0,.55), 0 1px 3px rgba(0,0,0,.4);
 }
 
 * { box-sizing: border-box; }
