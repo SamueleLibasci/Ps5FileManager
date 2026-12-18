@@ -56,7 +56,7 @@
 #  include <ps5/payload.h>
 #endif
 
-#define AGENT_VERSION "1.0.8"
+#define AGENT_VERSION "1.0.9"
 /* nome del processo, quello che mostrano PS5Upload e i gestori di payload
    (al massimo 19 caratteri). È il nome del file: PS5Upload riconosce così che
    il payload è "in esecuzione". Prima: "ps5space-agent" (fino alla 1.0.4),
@@ -442,16 +442,23 @@ cmd_df(client_t *c) {
       n = 0;
     }
   } else {
+    bootlog("DF: getfsstat %d, errno %d", n, errno);
     n = 0;
   }
   send_ok(c);
   for(int i = 0; i < n; i++) {
+    bootlog("DF: mount %s %s bsize %llu blocks %llu", mnt[i].f_mntonname,
+            mnt[i].f_fstypename, (unsigned long long)mnt[i].f_bsize,
+            (unsigned long long)mnt[i].f_blocks);
     out_statfs(c, &mnt[i]);
   }
   for(int i = 0; cand[i]; i++) {
     struct statfs sf;
     int seen = 0;
-    if(statfs(cand[i], &sf)) continue;
+    if(statfs(cand[i], &sf)) {
+      bootlog("DF: statfs %s fallita, errno %d", cand[i], errno);
+      continue;
+    }
     for(int j = 0; j < n && !seen; j++) {
       seen = !strcmp(mnt[j].f_mntonname, sf.f_mntonname);
     }
@@ -641,6 +648,9 @@ scan_dir(scan_t *s, int depth) {
   }
   DIR *d = opendir(s->real);
   if(!d) {
+    int e0 = errno;
+    if(depth <= 1) bootlog("scan: %s non leggibile, errno %d", s->real, e0);
+    errno = e0;
     out_fmt(c, "x\t%d\t", errno);
     out_esc(c, s->ps5);
     out_str(c, "\n");
