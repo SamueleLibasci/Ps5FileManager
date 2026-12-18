@@ -55,9 +55,10 @@
 #  include <ps5/payload.h>
 #endif
 
-#define AGENT_VERSION "1.0.2"
+#define AGENT_VERSION "1.0.3"
 #define AGENT_PROTO   1
 #define AGENT_PORT    9314
+#define HTTP_PORT     9315           /* interfaccia web servita dalla PS5 */
 #define MAX_CLIENTS   16
 #define MAX_LINE      65536
 #define PBUF          4096           /* lunghezza massima di un percorso */
@@ -68,6 +69,7 @@
 static char g_root[PBUF] = "";       /* solo test su PC: radice finta */
 static int  g_fakedev = 0;           /* solo test: dischi diversi = EXDEV */
 static int  g_port = AGENT_PORT;
+static int  g_http_port = HTTP_PORT;
 static int  g_clients = 0;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static int  g_kpipe = 0;            /* 1 = pipe kernel dell'SDK rilasciata */
@@ -1182,6 +1184,218 @@ handle(client_t *c, char *line) {
   return 1;
 }
 
+
+/* ------------------------------------------------------------ interfaccia web
+ *
+ * Sulla porta HTTP_PORT l'agente serve anche l'interfaccia (file inclusi
+ * nell'ELF, vedi gen_webui.py) e accetta i comandi del protocollo via HTTP:
+ *
+ *   GET  /, /app.js, ...      file dell'interfaccia (gzip)
+ *   POST /cmd                 corpo = una riga di comando (come sulla 9314);
+ *                             risposta = la stessa risposta testuale, in
+ *                             streaming, poi la connessione si chiude.
+ *
+ * Sicurezza (l'agente non ha password, come i server FTP dei payload):
+ *  - /cmd richiede l'header "X-PS5Space: 1": un sito esterno aperto nel
+ *    browser non può aggiungerlo senza un preflight CORS, che qui non viene
+ *    mai concesso, quindi non può mandare comandi alla PS5;
+ *  - l'header Host deve essere un indirizzo IP (o localhost): blocca gli
+ *    attacchi di DNS rebinding;
+ *  - se c'è l'header Origin deve corrispondere a Host;
+ *  - BYE e QUIT non sono accettati via web.
+ */
+#include "webui.h"
+
+/* confronto senza maiuscole/minuscole, solo ASCII */
+static int
+ascii_ieq(const char *a, const char *b) {
+  for(; *a && *b; a++, b++) {
+    char x = *a, y = *b;
+    if(x >= 'A' && x <= 'Z') x = (char)(x - 'A' + 'a');
+    if(y >= 'A' && y <= 'Z') y = (char)(y - 'A' + 'a');
+    if(x != y) return 0;
+  }
+  return *a == *b;
+}
+
+/* Host accettato: IPv4 numerico, [IPv6] o localhost, con porta facoltativa */
+static int
+http_host_ok(const char *h) {
+  if(!h || !*h) return 0;
+  if(h[0] == '[') return strchr(h, ']') != NULL;
+  if(!strncmp(h, "localhost", 9) && (h[9] == 0 || h[9] == ':')) return 1;
+  int dots = 0, digits = 0;
+  for(const char *p = h; *p && *p != ':'; p++) {
+    if(*p == '.') {
+      if(!digits) return 0;
+      dots++;
+      digits = 0;
+    } else if(*p >= '0' && *p <= '9') {
+      if(++digits > 3) return 0;
+    } else {
+      return 0;
+    }
+  }
+  return dots == 3 && digits > 0;
+}
+
+static void
+http_head(client_t *c, int code, const char *reason, const char *ctype, long long len,
+          const char *extra) {
+  out_fmt(c, "HTTP/1.1 %d %s\r\n", code, reason);
+  out_fmt(c, "Content-Type: %s\r\n", ctype);
+  if(len >= 0) out_fmt(c, "Content-Length: %lld\r\n", len);
+  out_str(c, "Cache-Control: no-store\r\n"
+             "X-Content-Type-Options: nosniff\r\n"
+             "X-Frame-Options: DENY\r\n"
+             "Connection: close\r\n");
+  if(extra) out_str(c, extra);
+  out_str(c, "\r\n");
+}
+
+static void
+http_error(client_t *c, int code, const char *reason, const char *msg) {
+  http_head(c, code, reason, "text/plain; charset=utf-8", (long long)strlen(msg), NULL);
+  out_str(c, msg);
+  out_flush(c);
+}
+
+static void
+http_handle(client_t *c) {
+  /* intestazione completa (fino a una riga vuota) */
+  char *end = NULL;
+  for(;;) {
+    c->in[c->inlen] = 0;
+    end = strstr(c->in, "\r\n\r\n");
+    if(end) break;
+    if(c->inlen >= sizeof c->in - 1) {
+      http_error(c, 431, "Request Header Fields Too Large", "intestazione troppo lunga");
+      return;
+    }
+    ssize_t n = recv(c->fd, c->in + c->inlen, sizeof c->in - 1 - c->inlen, 0);
+    if(n < 0 && errno == EINTR) continue;
+    if(n <= 0) return;
+    c->inlen += (size_t)n;
+  }
+  *end = 0;
+  size_t head_len = (size_t)(end - c->in) + 4;
+
+  /* riga di richiesta: METODO PERCORSO VERSIONE */
+  char *line = c->in;
+  char *eol = strstr(line, "\r\n");
+  if(eol) *eol = 0;
+  char *method = line;
+  char *target = strchr(method, ' ');
+  if(!target) {
+    http_error(c, 400, "Bad Request", "richiesta non valida");
+    return;
+  }
+  *target++ = 0;
+  char *sp = strchr(target, ' ');
+  if(sp) *sp = 0;
+  char *q = strchr(target, '?');
+  if(q) *q = 0;
+
+  const char *host = NULL, *origin = NULL, *custom = NULL;
+  long long clen = 0;
+  for(char *h = eol ? eol + 2 : NULL; h && *h;) {
+    char *next = strstr(h, "\r\n");
+    if(next) {
+      *next = 0;
+      next += 2;
+    }
+    char *colon = strchr(h, ':');
+    if(colon) {
+      *colon = 0;
+      char *v = colon + 1;
+      while(*v == ' ' || *v == '\t') v++;
+      if(ascii_ieq(h, "Host")) host = v;
+      else if(ascii_ieq(h, "Origin")) origin = v;
+      else if(ascii_ieq(h, "X-PS5Space")) custom = v;
+      else if(ascii_ieq(h, "Content-Length")) {
+        clen = 0;
+        for(; *v >= '0' && *v <= '9' && clen < 100000000; v++) clen = clen * 10 + (*v - '0');
+      }
+    }
+    h = next;
+  }
+
+  if(!http_host_ok(host)) {
+    http_error(c, 403, "Forbidden", "apri l'interfaccia usando l'indirizzo IP della PS5");
+    return;
+  }
+
+  if(!strcmp(method, "GET") || !strcmp(method, "HEAD")) {
+    const char *path = !strcmp(target, "/") ? "/index.html" : target;
+    for(int i = 0; i < WEBUI_COUNT; i++) {
+      if(strcmp(WEBUI_FILES[i].path, path)) continue;
+      http_head(c, 200, "OK", WEBUI_FILES[i].mime, (long long)WEBUI_FILES[i].len,
+                "Content-Encoding: gzip\r\n"
+                "Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data:\r\n");
+      if(method[0] == 'G') out_raw(c, (const char*)WEBUI_FILES[i].data, WEBUI_FILES[i].len);
+      out_flush(c);
+      return;
+    }
+    http_error(c, 404, "Not Found", "non trovato");
+    return;
+  }
+
+  if(strcmp(method, "POST") || strcmp(target, "/cmd")) {
+    http_error(c, 405, "Method Not Allowed", "non consentito");
+    return;
+  }
+  if(!custom || strcmp(custom, "1")) {
+    http_error(c, 403, "Forbidden", "header X-PS5Space mancante");
+    return;
+  }
+  if(origin) {
+    const char *o = origin;
+    if(!strncmp(o, "http://", 7)) o += 7;
+    if(strcmp(o, host)) {
+      http_error(c, 403, "Forbidden", "origine non consentita");
+      return;
+    }
+  }
+  if(clen <= 0 || clen >= (long long)(sizeof c->in - 1)) {
+    http_error(c, 413, "Payload Too Large", "comando vuoto o troppo lungo");
+    return;
+  }
+
+  /* corpo: sposta in testa al buffer ciò che è già arrivato, poi il resto */
+  size_t have = c->inlen - head_len;
+  memmove(c->in, c->in + head_len, have);
+  c->inlen = have;
+  while(c->inlen < (size_t)clen) {
+    ssize_t n = recv(c->fd, c->in + c->inlen, (size_t)clen - c->inlen, 0);
+    if(n < 0 && errno == EINTR) continue;
+    if(n <= 0) return;
+    c->inlen += (size_t)n;
+  }
+  c->in[clen] = 0;
+  char *nl = memchr(c->in, '\n', (size_t)clen);
+  if(nl) *nl = 0;
+  if(!strncmp(c->in, "BYE", 3) || !strncmp(c->in, "QUIT", 4)) {
+    http_error(c, 403, "Forbidden", "comando non disponibile via web");
+    return;
+  }
+  http_head(c, 200, "OK", "text/plain; charset=utf-8", -1, NULL);
+  handle(c, c->in);
+  out_flush(c);
+}
+
+static void *
+http_thread(void *arg) {
+  client_t *c = arg;
+  http_handle(c);
+  close(c->fd);
+  free(c);
+  pthread_mutex_lock(&g_lock);
+  g_clients--;
+  pthread_mutex_unlock(&g_lock);
+  return NULL;
+}
+
 static void *
 client_thread(void *arg) {
   client_t *c = arg;
@@ -1297,8 +1511,83 @@ release_kernel_pipe(void) {
 }
 #endif
 
+/* Avvia il thread per una connessione accettata (limite MAX_CLIENTS in tutto). */
 static void
-announce(void) {
+spawn_client(int fd, void *(*fn)(void*), int idle_secs, const char *busy_msg) {
+  pthread_mutex_lock(&g_lock);
+  int full = g_clients >= MAX_CLIENTS;
+  if(!full) g_clients++;
+  pthread_mutex_unlock(&g_lock);
+  if(full) {
+    (void)!send(fd, busy_msg, strlen(busy_msg), 0);
+    close(fd);
+    return;
+  }
+  setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &(int){1}, sizeof(int));
+  struct timeval tv = {idle_secs, 0};  /* nessuna richiesta per troppo tempo: chiude */
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+  struct timeval stv = {120, 0};       /* PC/telefono sparito durante un invio */
+  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &stv, sizeof stv);
+  setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &(int){1}, sizeof(int));
+  client_t *c = calloc(1, sizeof *c);
+  if(!c) {
+    close(fd);
+    pthread_mutex_lock(&g_lock);
+    g_clients--;
+    pthread_mutex_unlock(&g_lock);
+    return;
+  }
+  c->fd = fd;
+  pthread_t t;
+  pthread_attr_t attr;
+  pthread_attr_init(&attr);
+  pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+  pthread_attr_setstacksize(&attr, 1024 * 1024);
+  if(pthread_create(&t, &attr, fn, c)) {
+    close(fd);
+    free(c);
+    pthread_mutex_lock(&g_lock);
+    g_clients--;
+    pthread_mutex_unlock(&g_lock);
+  }
+  pthread_attr_destroy(&attr);
+}
+
+static int
+listen_on(int port) {
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  if(fd < 0) return -1;
+  setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &(int){1}, sizeof(int));
+  struct sockaddr_in a;
+  memset(&a, 0, sizeof a);
+  a.sin_family = AF_INET;
+  a.sin_port = htons((uint16_t)port);
+  a.sin_addr.s_addr = htonl(INADDR_ANY);
+  if(bind(fd, (struct sockaddr*)&a, sizeof a) || listen(fd, 16)) {
+    close(fd);
+    return -1;
+  }
+  return fd;
+}
+
+static void *
+http_accept_loop(void *arg) {
+  int srv = (int)(intptr_t)arg;
+  for(;;) {
+    int fd = accept(srv, NULL, NULL);
+    if(fd < 0) {
+      if(errno == EINTR) continue;
+      sleep(1);
+      continue;
+    }
+    spawn_client(fd, http_thread, 30,
+                 "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+  }
+  return NULL;
+}
+
+static void
+announce(int web) {
   struct ifaddrs *ifa = NULL, *i;
   char ip[INET_ADDRSTRLEN];
   int shown = 0;
@@ -1308,12 +1597,15 @@ announce(void) {
       if(!strncmp(i->ifa_name, "lo", 2)) continue;
       inet_ntop(AF_INET, &((struct sockaddr_in*)i->ifa_addr)->sin_addr, ip, sizeof ip);
       if(!strncmp(ip, "0.", 2)) continue;
-      notify("PS5 Space Explorer: agente attivo su %s:%d", ip, g_port);
+      if(web) notify("PS5 Space Explorer attivo: apri http://%s:%d nel browser", ip, g_http_port);
+      else notify("PS5 Space Explorer: agente attivo su %s:%d", ip, g_port);
       shown = 1;
     }
     freeifaddrs(ifa);
   }
   if(!shown) notify("PS5 Space Explorer: agente attivo sulla porta %d", g_port);
+  if(!web) notify("PS5 Space Explorer: porta %d occupata, interfaccia web non disponibile",
+                  g_http_port);
 }
 
 int
@@ -1325,6 +1617,9 @@ main(int argc, char *argv[]) {
       while(l > 0 && g_root[l - 1] == '/') g_root[--l] = 0;
     } else if(!strcmp(argv[i], "--port") && i + 1 < argc) {
       g_port = atoi(argv[++i]);
+      g_http_port = g_port + 1;
+    } else if(!strcmp(argv[i], "--http-port") && i + 1 < argc) {
+      g_http_port = atoi(argv[++i]);
     } else if(!strcmp(argv[i], "--fake-devices")) {
       g_fakedev = 1;
     }
@@ -1369,7 +1664,23 @@ main(int argc, char *argv[]) {
     notify("PS5 Space Explorer: porta %d occupata, agente non avviato", g_port);
     return 1;
   }
-  announce();
+  /* interfaccia web: la porta si libera appena l'agente precedente è uscito */
+  int web = -1;
+  for(int attempt = 0; g_http_port > 0 && attempt < 5 && web < 0; attempt++) {
+    if((web = listen_on(g_http_port)) < 0) sleep(1);
+  }
+  if(web >= 0) {
+    pthread_t t;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    if(pthread_create(&t, &attr, http_accept_loop, (void*)(intptr_t)web)) {
+      close(web);
+      web = -1;
+    }
+    pthread_attr_destroy(&attr);
+  }
+  announce(web >= 0);
 #ifdef AGENT_HOST
   printf("listening %d\n", g_port);
   fflush(stdout);
@@ -1382,43 +1693,7 @@ main(int argc, char *argv[]) {
       sleep(1);
       continue;
     }
-    pthread_mutex_lock(&g_lock);
-    int full = g_clients >= MAX_CLIENTS;
-    if(!full) g_clients++;
-    pthread_mutex_unlock(&g_lock);
-    if(full) {
-      (void)!send(fd, "ERR\t16\ttroppi client\n", 21, 0);
-      close(fd);
-      continue;
-    }
-    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &(int){1}, sizeof(int));
-    struct timeval tv = {600, 0};      /* 10 minuti senza comandi: chiude */
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-    struct timeval stv = {120, 0};     /* PC sparito durante un invio */
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &stv, sizeof stv);
-    setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &(int){1}, sizeof(int));
-    client_t *c = calloc(1, sizeof *c);
-    if(!c) {
-      close(fd);
-      pthread_mutex_lock(&g_lock);
-      g_clients--;
-      pthread_mutex_unlock(&g_lock);
-      continue;
-    }
-    c->fd = fd;
-    pthread_t t;
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
-    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    pthread_attr_setstacksize(&attr, 1024 * 1024);
-    if(pthread_create(&t, &attr, client_thread, c)) {
-      close(fd);
-      free(c);
-      pthread_mutex_lock(&g_lock);
-      g_clients--;
-      pthread_mutex_unlock(&g_lock);
-    }
-    pthread_attr_destroy(&attr);
+    spawn_client(fd, client_thread, 600, "ERR\t16\ttroppi client\n");
   }
   return 0;
 }

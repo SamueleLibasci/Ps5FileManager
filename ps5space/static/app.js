@@ -4,6 +4,8 @@
 const TOKEN = document.querySelector('meta[name="token"]').content;
 const $ = (id) => document.getElementById(id);
 const AGENT_PORT = 9314;
+// Versione payload: pagina servita dall'agente sulla PS5, logica in local.js
+const PAYLOAD = !!window.PS5LOCAL;
 
 const st = {
   path: "/",
@@ -93,6 +95,7 @@ function isRealAlias(a) { return a && a.startsWith("/"); }
 function plural(n, one, many) { return `${fmtNum(n)} ${n === 1 ? one : many}`; }
 
 async function api(method, url, body) {
+  if (PAYLOAD) return window.PS5LOCAL.api(method, url, body);
   const opt = { method, headers: { "X-Token": TOKEN } };
   if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
   let r;
@@ -187,7 +190,7 @@ function renderState() {
   const failed = sc && sc.state === "failed";
   const prof = sess.profile;
   $("connName").textContent = prof.name;
-  $("connAddr").textContent = prof.host + (isAgent(prof) ? " · agente" : ` · FTP ${prof.port}`);
+  $("connAddr").textContent = prof.host + (PAYLOAD ? " · da questa PS5" : isAgent(prof) ? " · agente" : ` · FTP ${prof.port}`);
   $("connDot").className = "dot " + (running ? "busy" : failed ? "off" : sc && sc.state === "done" ? "on" : "");
   $("connDot").title = running ? "Lettura in corso" : failed ? "PS5 non raggiungibile" : "Collegata";
 
@@ -217,7 +220,9 @@ function renderState() {
   if (failed) {
     const where = sess.meta && sess.meta.partial ? "Vedi i dati letti fino all'interruzione."
       : sess.scanned_at ? "Vedi i dati dell'ultima lettura riuscita." : "";
-    const fix = isAgent(prof)
+    const fix = PAYLOAD
+      ? "Controlla che la PS5 sia accesa e che l'agente sia ancora in esecuzione: se hai riavviato la console, reinvia ps5space-agent.elf e ricarica la pagina."
+      : isAgent(prof)
       ? "Controlla che la PS5 sia accesa e con il jailbreak attivo: l'agente viene reinviato da solo."
       : "Controlla che la PS5 sia accesa e che il server FTP sia avviato.";
     banner.className = "banner";
@@ -966,19 +971,21 @@ function runJob(job) {
 $("settingsBtn").onclick = () => {
   const s = st.state.settings;
   const prof = st.state.active;
-  modal("Impostazioni", `
+  modal("Impostazioni", (PAYLOAD ? "" : `
     <label class="fld check"><input type="checkbox" id="setAgent" ${s.auto_agent ? "checked" : ""}>
       Invia l'agente alla PS5 quando mi collego (porta 9021)</label>
     <label class="fld">Connessioni in parallelo per la lettura via FTP (1–16; con errori prova 2)</label><input id="setWorkers" type="number" min="1" max="16" value="${s.scan_workers}">
-    <label class="fld">Attesa massima della PS5, in secondi</label><input id="setTimeout" type="number" min="3" max="60" value="${s.timeout}">
+    <label class="fld">Attesa massima della PS5, in secondi</label><input id="setTimeout" type="number" min="3" max="60" value="${s.timeout}">`) + `
     <label class="fld">Cartelle da non leggere, una per riga (oltre a /dev, /proc, /mnt/sandbox, /mnt/shadowmnt)</label><textarea id="setExclude">${esc((s.exclude || []).join("\n"))}</textarea>
     <label class="fld">Altre cartelle dove cercare residui, una per riga (* = qualsiasi nome)</label><textarea id="setRoots">${esc((s.residue_roots || []).join("\n"))}</textarea>
     <p class="muted">Le cartelle di sistema (/system, /system_ex, /preinst, /user/home…) restano sempre protette.</p>
-    ${prof ? `<p><button class="btn danger" id="delProfile">Dimentica “${esc(prof.name)}”</button></p>` : ""}`, [
+    ${prof && !PAYLOAD ? `<p><button class="btn danger" id="delProfile">Dimentica “${esc(prof.name)}”</button></p>` : ""}`, [
     { label: "Annulla" },
     { label: "Salva", cls: "primary", onClick: async () => {
       try {
-        st.state = await POST("/api/settings", {
+        st.state = await POST("/api/settings", PAYLOAD ? {
+          exclude: $("setExclude").value.split("\n"), residue_roots: $("setRoots").value.split("\n"),
+        } : {
           scan_workers: +$("setWorkers").value, timeout: +$("setTimeout").value,
           auto_agent: $("setAgent").checked,
           exclude: $("setExclude").value.split("\n"), residue_roots: $("setRoots").value.split("\n"),
@@ -1002,7 +1009,7 @@ $("helpBtn").onclick = () => modal("Guida", `<dl class="help">
   <dt>Come si leggono i numeri</dt><dd>La dimensione di una cartella è la somma dei file al suo interno. Mount e collegamenti
     (per esempio <span class="mono">/data</span> e i mount di ShadowMount) non vengono contati due volte.</dd>
   <dt>Sicurezza</dt><dd>Prima di ogni modifica l'app rilegge la PS5 dal vivo. Le cartelle di sistema sono bloccate; per quelle
-    dei giochi va scritta una parola di conferma. Le azioni vengono registrate in actions.log.</dd>
+    dei giochi va scritta una parola di conferma. Le azioni vengono registrate ${PAYLOAD ? "in questo browser" : "in actions.log"}.</dd>
   <dt>Aggiornare i dati</dt><dd><kbd>F5</kbd> o Riscansiona rilegge tutta la PS5; il pulsante accanto al filtro rilegge solo la cartella aperta.</dd>
   </dl>`);
 
@@ -1013,6 +1020,7 @@ async function showScanErrors() {
 }
 
 // ------------------------------------------------------------------ avvio
+if (PAYLOAD) $("changeConnBtn").classList.add("hidden");
 setIcon("backBtn", "back");
 setIcon("upBtn", "up");
 setIcon("refreshDirBtn", "refresh");

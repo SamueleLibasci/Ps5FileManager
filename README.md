@@ -6,11 +6,42 @@ navigazione stile Esplora File con la **dimensione di ogni cartella sempre visib
 (elimina, sposta, rinomina) e **rilevamento dei residui e doppioni** tramite title ID.
 Riconosce i giochi montati da **ShadowMount**.
 
-App per PC (Python, nessuna dipendenza esterna) con interfaccia web locale.
-Sulla PS5 gira un piccolo **agente** (`ps5space-agent.elf`) che l'app invia da sola:
+Ci sono **due versioni**, con la stessa interfaccia:
+
+| | Versione PC | Versione payload |
+|---|---|---|
+| Cosa serve | PS5 + PC con Python | solo la PS5 e un browser (telefono, PC, tablet) |
+| Come si avvia | `avvia.bat` sul PC, poi Collega | invii `ps5space-agent.elf` alla PS5 e apri `http://IP_PS5:9315` |
+| Dove restano cache e impostazioni | sul PC | nel browser che usi |
+| Senza agente (solo FTP) | sì | no |
+
+In entrambe sulla PS5 gira lo stesso piccolo **agente** (`ps5space-agent.elf`):
 non serve nessun server FTP.
 
-## Avvio rapido
+## Versione payload (senza PC)
+
+1. Sulla PS5 avvia il jailbreak (**Relapse** + **onionHEN**).
+2. Invia `ps5space/payload/ps5space-agent.elf` alla console con il **Payload manager**,
+   con **ps5upload → Invia payload** o con qualsiasi strumento che usa la porta 9021.
+3. Sulla PS5 compare la notifica **"PS5 Space Explorer attivo: apri http://IP:9315 nel browser"**.
+4. Apri quell'indirizzo dal browser del telefono o del PC (stessa rete della PS5).
+   La scansione parte da sola.
+
+Note:
+- **cache, impostazioni e registro delle azioni restano nel browser.** Da un altro
+  dispositivo la prima scansione si rifà da capo.
+- **dopo un riavvio della PS5** l'agente va reinviato (come ogni payload). Poi ricarica la pagina.
+- **non c'è un'icona nel menu della PS5**: l'interfaccia si apre solo dal browser.
+- la pagina parla solo con l'agente della PS5 che l'ha servita. L'agente rifiuta
+  richieste da altri siti (controlla l'intestazione `X-PS5Space`, l'origine e il nome
+  host), quindi una pagina web qualsiasi non può usarlo di nascosto.
+- **le regole di sicurezza sono le stesse della versione PC.** Prima di ogni azione la
+  PS5 viene riletta, le cartelle di sistema sono bloccate e le sorgenti ShadowMount
+  chiedono di scrivere ELIMINA.
+
+## Versione PC
+
+### Avvio rapido
 
 1. Sulla PS5 avvia il jailbreak (**Relapse**) e **onionHEN** (o un altro HEN con il
    caricatore di payload sulla porta **9021**, quello che usa anche ps5upload).
@@ -23,20 +54,22 @@ non serve nessun server FTP.
 4. Si apre il browser. Scrivi l'IP della PS5 (lo trovi in
    *Impostazioni → Rete → Stato della connessione*), **lascia vuota la porta** e premi **Collega**.
 5. L'app invia l'agente alla PS5 tramite la porta 9021. Sulla console compare la notifica
-   **"PS5 Space Explorer: agente attivo su IP:9314"** e parte la scansione.
+   **"PS5 Space Explorer attivo: apri http://IP:9315 nel browser"** e sul PC parte la
+   scansione. Puoi ignorare l'indirizzo della notifica: è quello della versione payload,
+   e funziona anche mentre usi l'app sul PC.
 
 L'agente resta attivo finché non spegni o riavvii la PS5; le connessioni successive lo
 trovano già pronto. Se l'app viene aggiornata, la nuova versione dell'agente sostituisce
 da sola quella vecchia.
 
-### Invio manuale dell'agente
+#### Invio manuale dell'agente
 
 Se l'invio automatico non funziona (caricatore su un'altra porta, HEN diverso) puoi
 mandare tu il file `ps5space/payload/ps5space-agent.elf` con **ps5upload → Invia payload**,
 con il *Payload manager* o con qualsiasi altro strumento. Poi in app premi Collega con
 l'IP. L'invio automatico si disattiva in **Impostazioni**.
 
-### Senza agente (FTP)
+#### Senza agente (FTP)
 
 L'app funziona ancora con un server FTP (plugin FTP di onionHEN sulla porta 1337,
 ftpsrv sulla 2121, etaHEN sulla 1337): scrivi la porta nel campo **Porta FTP**.
@@ -52,7 +85,9 @@ python -m ps5space --test 192.168.1.50
 ## L'agente PS5
 
 `payload/agent.c` è un payload per PS5 (SDK [ps5-payload-dev](https://github.com/ps5-payload-dev/sdk))
-che ascolta sulla porta **9314** con un protocollo testuale semplice. Rispetto all'FTP:
+che ascolta sulla porta **9314** con un protocollo testuale semplice (usato dall'app per PC)
+e sulla porta **9315** in HTTP: lì serve l'interfaccia della versione payload, inclusa
+nell'ELF e compressa, e accetta gli stessi comandi su `POST /cmd`. Rispetto all'FTP:
 
 - **spazio libero e totale di ogni disco** (interno, USB, M.2), letto come fanno
   ShadowMountPlus e PS5-Upload-Suite (`getfsstat` + `statfs`); il totale esclude la
@@ -75,7 +110,7 @@ che ascolta sulla porta **9314** con un protocollo testuale semplice. Rispetto a
   **Test compatibilità** mostra la voce "Uscita sicura dell'agente".
 
 > ⚠️ Come i server FTP dei payload, l'agente **non ha password**: chiunque sia sulla
-> stessa rete locale può collegarsi alla porta 9314 finché la PS5 è accesa.
+> stessa rete locale può collegarsi alle porte 9314 e 9315 finché la PS5 è accesa.
 > Usalo sulla rete di casa.
 
 Per ricompilarlo:
@@ -84,6 +119,11 @@ export PS5_PAYLOAD_SDK=/percorso/ps5-payload-sdk
 make -C payload install     # crea l'ELF e lo copia in ps5space/payload/
 make -C payload host        # versione Linux usata dai test (--root DIR, --port N)
 ```
+L'interfaccia inclusa nell'agente (`payload/webui.h`) viene rigenerata da `make` quando
+cambia un file in `ps5space/static/` (oppure: `python3 payload/gen_webui.py`). Nella
+versione payload la logica dell'app Python è riscritta in JavaScript
+(`ps5space/static/local.js`): gli stessi controlli, gli stessi testi, la cache in IndexedDB.
+I test `tests/test_payload_ui.py` la provano in un browser vero (servono Node.js e Playwright).
 
 ## Compatibilità
 
