@@ -56,11 +56,12 @@
 #  include <ps5/payload.h>
 #endif
 
-#define AGENT_VERSION "1.0.6"
+#define AGENT_VERSION "1.0.7"
 /* nome del processo, quello che mostrano PS5Upload e i gestori di payload
-   (al massimo 19 caratteri). Le versioni fino alla 1.0.4 si chiamavano
-   "ps5space-agent". */
-#define PROC_NAME "PS5SpaceExplorer"
+   (al massimo 19 caratteri). È il nome del file: PS5Upload riconosce così che
+   il payload è "in esecuzione". Prima: "ps5space-agent" (fino alla 1.0.4),
+   "PS5SpaceExplorer" (1.0.5 e 1.0.6). */
+#define PROC_NAME "ps5space-agent.elf"
 #define AGENT_PROTO   1
 #define AGENT_PORT    9314
 #define HTTP_PORT     9315           /* interfaccia web servita dalla PS5 */
@@ -1489,8 +1490,8 @@ kill_previous(void) {
       if(sz <= 0) break;
       pid_t pid = *(pid_t*)&p[72];
       const char *tdname = (const char*)&p[447];
-      if(pid != me && (!strncmp(tdname, PROC_NAME, sizeof PROC_NAME) ||
-                       !strncmp(tdname, "ps5space-agent", 15))) {
+      if(pid != me && (!strncmp(tdname, "ps5space-agent", 14) ||     /* anche .elf */
+                       !strncmp(tdname, "PS5SpaceExplorer", 17))) {
         kill(pid, SIGKILL);
       }
       p += sz;

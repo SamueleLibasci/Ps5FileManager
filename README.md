@@ -121,8 +121,9 @@ nell'ELF e compressa, e accetta gli stessi comandi su `POST /cmd`. Rispetto all'
   primo e secondo livello (`/user/app`, `/mnt/usb0`, …) e le aree di sistema
   (`/system*`, `/preinst*`, `/update`, `/dev`, `/proc`), anche se glielo chiedesse l'app.
 - **nome riconoscibile**: nell'elenco dei processi (PS5Upload, gestori di payload) compare
-  come **PS5SpaceExplorer** (fino alla 1.0.4 era `ps5space-agent`, e alcuni elenchi
-  mostravano `payload.elf`). Il Test compatibilità mostra il nome che vede il sistema;
+  come **ps5space-agent.elf**, il nome del file, anche quando il caricatore lo chiama
+  `payload.elf`. Così PS5Upload lo mostra "in esecuzione". Il Test compatibilità mostra
+  il nome che vede il sistema;
 - **uscita sicura** (dalla versione 1.0.2): appena avviato, l'agente usa il kernel una sola
   volta (per i permessi di lettura) e poi rilascia la pipe kernel dell'SDK, come fa
   [BFpilot](https://github.com/ItsBlurf/BFpilot). L'SDK la lascerebbe puntata su memoria

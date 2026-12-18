@@ -160,7 +160,7 @@ main(int argc, char *argv[]) {
     if(!strcmp(argv[i], "--root") && i + 1 < argc) snprintf(g_root, sizeof g_root, "%s", argv[++i]);
   }
 #ifndef ICON_HOST
-  syscall(SYS_thr_set_name, -1, "PS5SpaceIcon");
+  syscall(SYS_thr_set_name, -1, "ps5space-icona.elf");
   if(release_kernel_pipe() && release_kernel_pipe())
     notify("PS5 Space Explorer: attenzione, pipe kernel non rilasciata dall'installatore dell'icona.");
 #endif
