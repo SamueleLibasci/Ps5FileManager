@@ -56,7 +56,7 @@
 #  include <ps5/payload.h>
 #endif
 
-#define AGENT_VERSION "1.1.1"
+#define AGENT_VERSION "1.1.2"
 /* nome del processo, quello che mostrano PS5Upload e i gestori di payload
    (al massimo 19 caratteri). È il nome del file: PS5Upload riconosce così che
    il payload è "in esecuzione". Prima: "ps5space-agent" (fino alla 1.0.4),
@@ -1672,6 +1672,18 @@ tile_load(int (**init)(void), int (**inst)(const char*, const char*, void*), int
   if(!*init) bootlog("icona[%d]: sceAppInstUtilInitialize assente: %s", pass, __dlerror());
   *inst = (int (*)(const char*, const char*, void*))__dlsym(lib, "sceAppInstUtilAppInstallTitleDir");
   if(!*inst) bootlog("icona[%d]: AppInstallTitleDir assente: %s", pass, __dlerror());
+  if(*init && *inst) return;
+  /* come BFpilot: simbolo cercato per NID nella libreria già caricata
+     (sul 13.60 __dlsym non trova AppInstallTitleDir per nome) */
+  uint32_t h = 0;
+  if(kernel_dynlib_handle(-1, "libSceAppInstUtil.sprx", &h)) {
+    bootlog("icona[%d]: handle della libreria non trovato", pass);
+    return;
+  }
+  if(!*init) *init = (int (*)(void))kernel_dynlib_resolve(-1, h, "540lotO7oHE");
+  if(!*inst) *inst = (int (*)(const char*, const char*, void*))kernel_dynlib_resolve(-1, h, "Wudg3Xe3heE");
+  bootlog("icona[%d]: per NID init %s, install %s", pass, *init ? "ok" : "assente",
+          *inst ? "ok" : "assente");
 }
 
 /* 1 se l'icona è stata registrata */
