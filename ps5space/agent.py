@@ -29,7 +29,7 @@ from .listing import Entry
 AGENT_PORT = 9314
 ELFLDR_PORT = 9021
 AGENT_PROTO = 1
-AGENT_VERSION = "1.0.1"          # versione dell'ELF incluso (payload/agent.c)
+AGENT_VERSION = "1.0.2"          # versione dell'ELF incluso (payload/agent.c)
 PAYLOAD_NAME = "ps5space-agent.elf"
 
 # errno che significano "non esiste" (Linux e FreeBSD hanno gli stessi valori)
@@ -496,6 +496,10 @@ def test_agent(host: str, port: Optional[int] = None) -> dict:
         c.connect()
         info = c.hello()
         check("Agente", True, f"{c.welcome}, firmware {info.get('FW', '?')}")
+        if "KP" in info:
+            check("Uscita sicura dell'agente", info["KP"] == "ok",
+                  "pipe kernel rilasciata" if info["KP"] == "ok" else
+                  "pipe kernel NON rilasciata: riavvia la PS5 prima di inviare di nuovo l'agente")
         for p in ("/", "/user/app", "/user/data", "/data", "/mnt"):
             try:
                 check(f"Lettura {p}", True, f"{len(c.list_dir(p))} voci")

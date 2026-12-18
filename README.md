@@ -68,6 +68,11 @@ che ascolta sulla porta **9314** con un protocollo testuale semplice. Rispetto a
 - rete di sicurezza propria: l'agente rifiuta di eliminare o spostare le cartelle di
   primo e secondo livello (`/user/app`, `/mnt/usb0`, …) e le aree di sistema
   (`/system*`, `/preinst*`, `/update`, `/dev`, `/proc`), anche se glielo chiedesse l'app.
+- **uscita sicura** (dalla versione 1.0.2): appena avviato, l'agente usa il kernel una sola
+  volta (per i permessi di lettura) e poi rilascia la pipe kernel dell'SDK, come fa
+  [BFpilot](https://github.com/ItsBlurf/BFpilot). L'SDK la lascerebbe puntata su memoria
+  del kernel, e chiudere il payload in quello stato può bloccare la console. Il
+  **Test compatibilità** mostra la voce "Uscita sicura dell'agente".
 
 > ⚠️ Come i server FTP dei payload, l'agente **non ha password**: chiunque sia sulla
 > stessa rete locale può collegarsi alla porta 9314 finché la PS5 è accesa.

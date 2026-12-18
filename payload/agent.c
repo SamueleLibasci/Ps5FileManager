@@ -52,9 +52,10 @@
 #  include <sys/param.h>
 #  include <sys/syscall.h>
 #  include <ps5/kernel.h>
+#  include <ps5/payload.h>
 #endif
 
-#define AGENT_VERSION "1.0.1"
+#define AGENT_VERSION "1.0.2"
 #define AGENT_PROTO   1
 #define AGENT_PORT    9314
 #define MAX_CLIENTS   16
@@ -69,6 +70,7 @@ static int  g_fakedev = 0;           /* solo test: dischi diversi = EXDEV */
 static int  g_port = AGENT_PORT;
 static int  g_clients = 0;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static int  g_kpipe = 0;            /* 1 = pipe kernel dell'SDK rilasciata */
 
 
 /* ------------------------------------------------------------ notifiche */
@@ -312,6 +314,7 @@ cmd_hello(client_t *c) {
 #else
   out_str(c, "FW\thost\n");
 #endif
+  out_fmt(c, "KP\t%s\n", g_kpipe ? "ok" : "no");
   send_end(c);
 }
 
@@ -1257,6 +1260,43 @@ kill_previous(void) {
 }
 #endif
 
+#ifndef AGENT_HOST
+/*
+ * Rilascio della pipe kernel dell'SDK (stesso metodo di BFpilot, kernel_guard.c).
+ *
+ * Per leggere/scrivere la memoria del kernel l'SDK punta il buffer di una pipe
+ * all'indirizzo voluto con una dimensione finta di 1 GB e lo lascia lì
+ * (crt/kernel.c, kernel_copyin/kernel_copyout). Quando il processo termina il
+ * kernel "libera" quel buffer: se l'intervallo tocca la mappa delle pipe, si
+ * rompono le pipe di altri processi e la console può bloccarsi.
+ * Qui si stacca il buffer (puntatore NULL, dimensione piccola non nulla: una
+ * opzione tutta a zero farebbe liberare la pipe al kernel). Dopo questa
+ * chiamata l'agente non usa più la memoria del kernel, quindi può terminare in
+ * qualsiasi modo (QUIT, BYE, kill da una versione nuova, crash) senza rischi.
+ * kernel_get_fw_version() usa una syscall normale, non la pipe.
+ *
+ * struct pipebuf: cnt +0, in +4, out +8, size +12, buffer +16 (8 byte).
+ * Una scrittura di 20 byte da +4 copre in, out, size e il puntatore; l'ultima
+ * parola corrisponde all'indice d'interfaccia di IPV6_PKTINFO e deve essere 0.
+ */
+#define PS5_IPV6_PKTINFO 46
+static int
+release_kernel_pipe(void) {
+  payload_args_t *args = payload_get_args();
+  if(!args || !args->rwpair) return -1;
+  int master = args->rwpair[0], victim = args->rwpair[1];
+  uint64_t kpipe = (uint64_t)args->kpipe_addr;
+  if(master < 0 || victim < 0 || (kpipe & 7) || (kpipe >> 48) != 0xffff) return -1;
+  uint32_t aim[5] = {0, 0, 0, 0, 0};
+  uint32_t empty[5] = {0, 0, 0x4000, 0, 0};
+  uint64_t target = kpipe + 4;
+  memcpy(aim, &target, sizeof target);
+  if(setsockopt(master, IPPROTO_IPV6, PS5_IPV6_PKTINFO, aim, sizeof aim)) return -1;
+  if(setsockopt(victim, IPPROTO_IPV6, PS5_IPV6_PKTINFO, empty, sizeof empty)) return -1;
+  return 0;
+}
+#endif
+
 static void
 announce(void) {
   struct ifaddrs *ifa = NULL, *i;
@@ -1294,6 +1334,13 @@ main(int argc, char *argv[]) {
   syscall(SYS_thr_set_name, -1, "ps5space-agent");
   /* stessi privilegi usati da ftpsrv per leggere tutto il filesystem */
   kernel_set_ucred_authid(getpid(), 0x4801000000000013L);
+  /* ultimo uso della memoria kernel: da qui in poi la pipe resta staccata */
+  g_kpipe = release_kernel_pipe() == 0 || release_kernel_pipe() == 0;
+  if(!g_kpipe)
+    notify("PS5 Space Explorer: attenzione, pipe kernel non rilasciata. "
+           "Riavvia la PS5 prima di inviare di nuovo l'agente.");
+#else
+  g_kpipe = 1;
 #endif
   signal(SIGPIPE, SIG_IGN);
 
